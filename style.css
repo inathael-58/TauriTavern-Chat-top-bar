@@ -433,6 +433,8 @@ html body #ctbQrPanel #ctbQrBody .ctb-clone .qr--buttons {
     min-height: 0 !important;
     max-height: none !important;
     overflow: visible !important;
+    pointer-events: auto !important;
+    transition: none !important;
 }
 
 html body #ctbQrPanel #ctbQrBody .ctb-clone .qr--button {
@@ -447,6 +449,7 @@ html body #ctbQrPanel #ctbQrBody .ctb-clone .qr--button {
     align-self: center !important;
     vertical-align: middle !important;
     max-width: 100% !important;
+    pointer-events: auto !important;
 }
 
 /* Search */
