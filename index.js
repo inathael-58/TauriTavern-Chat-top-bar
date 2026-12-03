@@ -18,7 +18,7 @@
 
 import { installThemePalette } from './theme-palette.js';
 
-const VERSION = '1.0.0';
+const VERSION = '1.0.1';
 const MODULE = 'chatTopBar';
 const LOG = '[Chat Top Bar]';
 const BASE_URL = new URL('.', import.meta.url);
@@ -231,6 +231,8 @@ function build() {
         chatSelect.id = 'extensionTopBarChatName';
         chatSelect.title = 'เลือกแชท';
         chatSelect.addEventListener('change', guard('เปิดแชท', () => openChat(chatSelect.value)));
+        // A missed update shows up as "no chat open" while one is: fix it the moment the list is touched.
+        chatSelect.addEventListener('pointerdown', () => { if (hasChat() && chatSelect.value !== currentChatId()) syncChatSelect(); });
 
         btn.search = icon('extensionTopBarSearchButton', 'fa-magnifying-glass', 'ค้นหา (Ctrl+K)', () => togglePanel('search'));
 
@@ -457,19 +459,44 @@ function bindChatScroll() {
 let chatsCache = [];
 let chatsLoading = null;
 
+let chatsAgain = false;
+let chatsError = '';
+let chatsOwner = '';
+const ownerKey = () => `${ctx().groupId ?? ''}|${ctx().characterId ?? ''}`;
+
+/** Never leaves the dropdown on an old state: a call made while a list is loading runs again after it,
+ *  and a list that never arrives is given up on after 8 seconds. */
 async function refreshChats() {
     if (!chatSelect) return;
-    if (chatsLoading) return chatsLoading;
+    syncChatSelect(); // show the open chat right away, even before its list arrives
+    if (chatsLoading) { chatsAgain = true; return chatsLoading; }
     chatsLoading = (async () => {
         try {
-            chatsCache = hasCharacter() ? await listChats() : [];
+            do {
+                chatsAgain = false;
+                const owner = ownerKey();
+                let list = [];
+                if (hasCharacter()) {
+                    list = await Promise.race([
+                        listChats(),
+                        new Promise((_, no) => setTimeout(() => no(new Error('chat list timed out')), 8000)),
+                    ]);
+                }
+                // The character changed while loading: that list belongs to someone else.
+                if (owner !== ownerKey()) { chatsAgain = true; continue; }
+                chatsCache = list;
+                chatsOwner = owner;
+                chatsError = '';
+            } while (chatsAgain);
         } catch (err) {
-            diag(`chat list failed: ${err?.message}`);
+            chatsError = String(err?.message || err);
+            diag(`chat list failed: ${chatsError}`);
             chatsCache = [];
         } finally {
             chatsLoading = null;
         }
         syncChatSelect();
+        if (chatsAgain) { chatsAgain = false; refreshChats(); } // asked again while a failed list was loading
     })();
     return chatsLoading;
 }
@@ -485,7 +512,8 @@ function syncChatSelect() {
         o.disabled = true;
         frag.append(o);
     } else {
-        const list = chatsCache.some(c => c.id === cur) ? chatsCache : [{ id: cur }, ...chatsCache];
+        const known = chatsOwner === ownerKey() ? chatsCache : [];
+        const list = known.some(c => c.id === cur) ? known : [{ id: cur }, ...known];
         for (const c of list) {
             const o = new Option(c.id, c.id);
             const bits = [c.last ? String(c.last) : '', c.count ? `${c.count} ข้อความ` : ''].filter(Boolean);
@@ -690,6 +718,7 @@ function onKey(e) {
         return;
     }
     if (e.key !== 'Escape') return;
+    if (picking) { e.preventDefault(); e.stopPropagation(); stopPick(); toast.info('ยกเลิกการเลือกแล้ว'); return; }
     // Escape takes away one layer at a time: search text, then the panel, then the open island.
     if (openPanel === 'search' && searchInput.value) {
         e.preventDefault(); e.stopPropagation();
@@ -719,12 +748,16 @@ function absorb() {
     if (!qrBody || conflict) return;
     for (const el of [...moved.keys()]) if (!el.isConnected) moved.delete(el); // Quick Reply threw it away
     const wanted = new Set();
-    for (const sel of qrSelectors()) {
+    const sels = qrSelectors();
+    // A selector like "#send_form > div.x" stops matching once the block is in the panel: keep what
+    // a still-listed selector moved.
+    for (const [el, from] of moved) if (qrBody.contains(el) && sels.includes(from.sel)) wanted.add(el);
+    for (const sel of sels) {
         let found;
         try { found = document.querySelectorAll(sel); } catch { diag(`bad selector ${sel}`); continue; }
         for (const el of found) {
             if (shell?.contains(el) || qrPanel.contains(el) || el.contains(qrPanel)) { if (qrBody.contains(el)) wanted.add(el); continue; }
-            if (!moved.has(el)) moved.set(el, { parent: el.parentElement, next: el.nextSibling });
+            if (!moved.has(el)) moved.set(el, { parent: el.parentElement, next: el.nextSibling, sel });
             el.classList.add('ctb-absorbed');
             qrBody.append(el);
             wanted.add(el);
@@ -749,6 +782,74 @@ function release(el) {
 
 function releaseAbsorbed() {
     for (const el of [...moved.keys()]) if (el.isConnected) release(el); else moved.delete(el);
+}
+
+// ---- pick a block above the send bar by tapping it
+
+let picking = false;
+const PICK_IGNORE = '#top-bar, #top-settings-holder, .drawer-content, #ctbShell, .ctb-pop, #extensions_settings, #extensions_settings2, dialog, .popup, #toast-container';
+const PICK_STOP = new Set(['send_form', 'form_sheld', 'sheld', 'chat']);
+
+function startPick() {
+    if (!built) { toast.warn('แถบยังไม่ได้สร้าง'); return; }
+    picking = true;
+    document.body.classList.add('ctb-picking');
+    diag('pick start');
+    globalThis.toastr?.info('ปิดหน้าตั้งค่า แล้วแตะปุ่มหรือแถบเหนือช่องพิมพ์ที่อยากย้ายเข้าปุ่มสายฟ้า · กด Esc เพื่อยกเลิก', 'Chat Top Bar', { timeOut: 8000 });
+}
+
+function stopPick() {
+    picking = false;
+    document.body.classList.remove('ctb-picking');
+}
+
+/** The tapped thing's block: its ancestor that sits directly in the send area (or the chat column). */
+function pickBlock(target) {
+    let el = target instanceof Element ? target : target?.parentElement;
+    while (el && el.parentElement && !PICK_STOP.has(el.parentElement.id) && el.parentElement !== document.body) el = el.parentElement;
+    if (!el || PICK_STOP.has(el.id) || el === document.body) return null;
+    return el;
+}
+
+function selectorFor(el) {
+    if (el.id) return `#${CSS.escape(el.id)}`;
+    const parent = el.parentElement;
+    const pre = parent?.id ? `#${CSS.escape(parent.id)} > ` : '';
+    const cls = [...el.classList].filter(c => !c.startsWith('ctb-')).map(c => `.${CSS.escape(c)}`).join('');
+    let sel = `${pre}${el.tagName.toLowerCase()}${cls}`;
+    try {
+        if (document.querySelectorAll(sel).length !== 1 && parent) {
+            sel = `${pre}${el.tagName.toLowerCase()}${cls}:nth-child(${[...parent.children].indexOf(el) + 1})`;
+        }
+    } catch { /* keep the simple one */ }
+    return sel;
+}
+
+function onPickClick(e) {
+    if (!picking) return;
+    const t = e.target;
+    if (!(t instanceof Element) || t.closest(PICK_IGNORE)) return; // let the user close the drawer etc.
+    e.preventDefault();
+    e.stopPropagation();
+    e.stopImmediatePropagation();
+    stopPick();
+    const block = pickBlock(t);
+    if (!block) { toast.warn('ไม่พบส่วนที่ย้ายได้ตรงนั้น ลองแตะที่ตัวปุ่ม'); return; }
+    if (block.querySelector('#send_textarea, textarea') || block.matches('textarea')) {
+        toast.warn('ส่วนนี้มีช่องพิมพ์อยู่ด้วย ย้ายไม่ได้ · ลองแตะที่ตัวปุ่มให้ตรงกว่านี้');
+        return;
+    }
+    const sel = selectorFor(block);
+    const s = settings();
+    const list = String(s.qrExtra || '').split(',').map(x => x.trim()).filter(Boolean);
+    if (!list.includes(sel)) list.push(sel);
+    s.qrExtra = list.join(', ');
+    save();
+    const input = $id('ctb_qr_extra');
+    if (input) input.value = s.qrExtra;
+    diag(`picked ${sel}`);
+    absorb();
+    toast.ok(`ย้าย ${esc(sel)} เข้าปุ่มสายฟ้าแล้ว · เอาออกได้ที่ช่อง ย้ายส่วนอื่นด้วย`);
 }
 
 function qrCount() {
@@ -907,14 +1008,15 @@ async function jumpToMessage(id) {
 
 function refreshAll() {
     if (!built) return;
-    place();
-    syncButtons();
-    syncConnection();
-    refreshChats();
-    absorb();
-    generating = readGenerating();
-    syncStopButton();
-    measure();
+    // Each step on its own: one failing must not stop the chat list from updating.
+    const step = (name, fn) => { try { fn(); } catch (err) { console.error(LOG, name, err); diag(`ERROR ${name}: ${err?.stack || err}`); } };
+    step('place', place);
+    step('buttons', syncButtons);
+    step('chats', () => { refreshChats(); });
+    step('connection', syncConnection);
+    step('quick reply', absorb);
+    step('generating', () => { generating = readGenerating(); syncStopButton(); });
+    step('measure', measure);
 }
 
 // ---------------------------------------------------------------- the old Top Info Bar
@@ -991,7 +1093,8 @@ function renderSettings() {
             <label class="checkbox_label"><input type="checkbox" id="ctb_qr_move"> ย้ายปุ่ม Quick Reply ขึ้นมาไว้ในปุ่มสายฟ้าบนแถบ</label>
             <label class="checkbox_label"><input type="checkbox" id="ctb_qr_keep"> กดปุ่มแล้วเปิดแผงค้างไว้</label>
             <div class="ctb-row"><span>ย้ายส่วนอื่นด้วย</span><input type="text" id="ctb_qr_extra" class="text_pole" placeholder="#my-buttons, .bot-bar"></div>
-            <small class="ctb-hint">CSS selector คั่นด้วยจุลภาค สำหรับปุ่มของ extension หรือสคริปต์บอทที่ขึ้นเหนือช่องพิมพ์ ปุ่มสคริปต์ที่วางอยู่ในแถบ Quick Reply ย้ายตามมาเองอยู่แล้ว ไม่รู้ว่าต้องใส่อะไร กด ตรวจปัญหา แล้วดูหัวข้อ send form</small>
+            <div class="ctb-buttons"><div id="ctb_pick" class="menu_button"><i class="fa-solid fa-hand-pointer"></i> เลือกจากหน้าจอ</div></div>
+            <small class="ctb-hint">สำหรับปุ่มของ extension หรือสคริปต์บอทที่ขึ้นเหนือช่องพิมพ์แต่ไม่ได้อยู่ในแถบ Quick Reply กด เลือกจากหน้าจอ แล้วแตะปุ่มนั้น ระบบจะใส่ CSS selector ให้เอง (คั่นด้วยจุลภาค ลบออกเพื่อย้ายกลับ)</small>
 
             <div class="ctb-set-title">ช่วยเหลือ</div>
             <div class="ctb-buttons">
@@ -1046,6 +1149,7 @@ function renderSettings() {
     extra.value = s.qrExtra;
     extra.addEventListener('change', () => { s.qrExtra = extra.value.trim(); save(); absorb(); });
 
+    q('ctb_pick').addEventListener('click', startPick);
     q('ctb_diag').addEventListener('click', guard('ตรวจปัญหา', async () => {
         const box = q('ctb_diag_box'), text = q('ctb_diag_text');
         box.hidden = false;
@@ -1119,15 +1223,34 @@ async function diagnose() {
     add('sheld rect', rectOf($id('sheld')));
     const cs = getComputedStyle(document.documentElement);
     add('vars', ['--ctb-top', '--ctb-h', '--ctb-offset', '--ctb-sheld-width'].map(v => `${v}=${cs.getPropertyValue(v).trim()}`).join(' '));
-    add('chat', `id ${currentChatId() ?? '-'} · ${chatsCache.length} in list · generating ${generating}`);
+    const c = ctx();
+    add('chat', `id ${currentChatId() ?? '-'} · characterId ${typeof c.characterId}:${c.characterId} · groupId ${c.groupId ?? '-'} · hasChat ${hasChat()} · generating ${generating}`);
+    add('chat list', `${chatsCache.length} for ${chatsOwner || '-'} (now ${ownerKey()}) · loading ${!!chatsLoading} · error ${chatsError || '-'} · dropdown ${chatSelect ? `${chatSelect.options.length} options, value "${chatSelect.value}", disabled ${chatSelect.disabled}` : '-'}`);
     add('imports', `script.js ${Object.keys(ST).length ? 'ok' : 'failed'} · group-chats.js ${Object.keys(GROUPS).length ? 'ok' : 'failed'}`);
     add('ST buttons', ['option_select_chat', 'option_start_new_chat', 'option_close_chat', 'mes_stop', 'connection_profiles'].map(id => `${id}:${$id(id) ? 'ok' : 'missing'}`).join(' '));
-    add('send form', [...($id('send_form')?.children ?? [])].map(elName).join(' | ') || '-');
+    add('form_sheld', [...($id('form_sheld')?.children ?? [])].map(el => `${elName(el)} ${rectOf(el)}`).join(' | ') || '-');
+    add('send form', [...($id('send_form')?.children ?? [])].map(el => `${elName(el)} ${rectOf(el)}`).join(' | ') || '-');
     add('moved into panel', [...moved.keys()].map(elName).join(' | ') || '-');
     add('quick reply buttons', qrCount());
     add('docked by others', [...(bar?.children ?? [])].filter(el => !Object.values(btn).includes(el) && el !== chatSelect).map(elName).join(' | ') || '-');
     const br = fixedBreakers(shell);
     add('fixed breakers', br.length ? br.join(' | ') : 'none');
+    // open the Quick Reply panel briefly and measure what was moved into it
+    if (built && !btn.qr.hidden) {
+        showPanel('qr');
+        await new Promise(r => setTimeout(r, 400));
+        add('qr panel', `${rectOf(qrPanel)} scrollH ${qrPanel.scrollHeight} · body ${rectOf(qrBody)}`);
+        for (const el of qrBody.children) {
+            const st = getComputedStyle(el);
+            add(`  moved ${elName(el)}`, `${rectOf(el)} display:${st.display} position:${st.position} height:${st.height} opacity:${st.opacity} visibility:${st.visibility} overflow:${st.overflow}`);
+            for (const ch of [...el.children].slice(0, 4)) {
+                const cs2 = getComputedStyle(ch);
+                add(`    child ${elName(ch)}`, `${rectOf(ch)} display:${cs2.display} position:${cs2.position} opacity:${cs2.opacity} visibility:${cs2.visibility}`);
+            }
+            add('    html', el.outerHTML.replace(/\s+/g, ' ').slice(0, 500));
+        }
+        closePanels();
+    }
     // open the search panel briefly and measure it
     if (built && hasChat()) {
         showPanel('search');
@@ -1186,6 +1309,7 @@ function watch() {
         if (settings().mode === 'island') setIslandOpen(false);
         refreshAll();
         bindChatScroll();
+        setTimeout(() => { syncButtons(); refreshChats(); }, 400);
     });
     for (const n of ['CHAT_CREATED', 'CHAT_DELETED', 'GROUP_CHAT_CREATED', 'GROUP_CHAT_DELETED', 'CHARACTER_RENAMED', 'CHAT_RENAMED', 'CHARACTER_DELETED']) {
         on(n, () => setTimeout(() => { syncButtons(); refreshChats(); }, 100));
@@ -1229,6 +1353,7 @@ function watch() {
         new MutationObserver(() => syncConnection()).observe(src, { childList: true, subtree: true, characterData: true });
     }
 
+    document.addEventListener('click', onPickClick, true);
     document.addEventListener('click', onDocClick, true);
     document.addEventListener('keydown', onKey, true);
     window.addEventListener('resize', () => { applyLook(); measure(); });

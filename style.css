@@ -344,24 +344,60 @@ body.ctb-overlay #chat {
     display: none;
 }
 
-/* Quick Reply's bar, moved in: wrap the buttons instead of one long row */
+/* What was moved in keeps its buttons but drops the layout it had above the send bar
+   (absolute positions, fixed heights, fades): in the panel it is a plain wrapping row. */
 #ctbQrBody .ctb-absorbed {
-    display: flex;
     flex-wrap: wrap;
     gap: 5px;
-    margin: 0;
-    padding: 0;
-    width: 100%;
-    max-width: 100%;
-    opacity: 1;
-    position: static;
-    background: transparent;
+    box-sizing: border-box;
+    position: static !important;
+    inset: auto !important;
+    transform: none !important;
+    translate: none !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    height: auto !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    opacity: 1 !important;
+    visibility: visible !important;
+    overflow: visible !important;
+    background: transparent !important;
+    border: 0 !important;
+    box-shadow: none !important;
 }
 
-#ctbQrBody .ctb-absorbed + .ctb-absorbed {
-    margin-top: 6px;
-    padding-top: 6px;
-    border-top: 1px solid var(--SmartThemeBorderColor);
+#ctbQrBody #qr--bar.ctb-absorbed {
+    display: flex !important;
+}
+
+#ctbQrBody .ctb-absorbed > :not(#qr--popoutTrigger) {
+    position: static !important;
+    transform: none !important;
+    height: auto !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    max-width: 100%;
+    opacity: 1;
+    visibility: visible;
+}
+
+/* Quick Reply's own pop-out would pull the bar out of the panel again */
+#ctbQrBody #qr--popoutTrigger {
+    display: none !important;
+}
+
+body.ctb-picking #form_sheld,
+body.ctb-picking #sheld {
+    cursor: crosshair;
+}
+
+#ctbQrBody {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
 }
 
 #ctbQrBody :is(.qr--buttons, .qr--buttons > *) {
