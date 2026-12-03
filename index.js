@@ -18,7 +18,7 @@
 
 import { installThemePalette } from './theme-palette.js';
 
-const VERSION = '1.0.3';
+const VERSION = '1.0.4';
 const MODULE = 'chatTopBar';
 const LOG = '[Chat Top Bar]';
 const BASE_URL = new URL('.', import.meta.url);
@@ -846,6 +846,12 @@ function renderClone(orig, m) {
     clone.classList.add('ctb-absorbed', 'ctb-clone');
     // The copy keeps the root id so Quick Reply's styles still apply; inner ids would be duplicates.
     for (const el of clone.querySelectorAll('[id]')) { el.dataset.ctbId = el.id; el.removeAttribute('id'); }
+    // Some themes fade out or hide the button rows of the bar above the send box (the original is
+    // hidden anyway). In the panel they must show: inline !important beats any theme rule.
+    for (const el of clone.querySelectorAll('.qr--buttons, .qr--button')) {
+        el.style.setProperty('opacity', '1', 'important');
+        el.style.setProperty('visibility', 'visible', 'important');
+    }
     const old = m.clone;
     m.clone = clone;
     m.map = map;
