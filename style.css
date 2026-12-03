@@ -410,6 +410,45 @@ body.ctb-picking #sheld {
     max-width: 100%;
 }
 
+/* Themes lay out the bar above the send box their own way (offsets, fixed heights, transforms).
+   In the panel the copied rows and buttons drop that and sit in plain wrapping rows. The ids in
+   front only raise the weight above theme rules such as "body #send_form #qr--bar .qr--button". */
+html body #ctbQrPanel #ctbQrBody .ctb-clone .qr--buttons {
+    flex-wrap: wrap !important;
+    align-items: center !important;
+    justify-content: center !important;
+    gap: 5px !important;
+    position: static !important;
+    inset: auto !important;
+    transform: none !important;
+    translate: none !important;
+    rotate: none !important;
+    scale: none !important;
+    float: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    height: auto !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    overflow: visible !important;
+}
+
+html body #ctbQrPanel #ctbQrBody .ctb-clone .qr--button {
+    position: relative !important; /* keeps Quick Reply's own expander (⋮) placed on the button */
+    inset: auto !important;
+    transform: none !important;
+    translate: none !important;
+    rotate: none !important;
+    scale: none !important;
+    float: none !important;
+    margin: 0 !important;
+    align-self: center !important;
+    vertical-align: middle !important;
+    max-width: 100% !important;
+}
+
 /* Search */
 .ctb-search-head {
     display: flex;
