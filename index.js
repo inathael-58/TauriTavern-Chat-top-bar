@@ -18,7 +18,7 @@
 
 import { installThemePalette } from './theme-palette.js';
 
-const VERSION = '1.0.2';
+const VERSION = '1.0.3';
 const MODULE = 'chatTopBar';
 const LOG = '[Chat Top Bar]';
 const BASE_URL = new URL('.', import.meta.url);
@@ -1370,6 +1370,7 @@ async function diagnose() {
     const vv = window.visualViewport;
     add('viewport', `${innerWidth}x${innerHeight} · vv ${vv ? `${Math.round(vv.width)}x${Math.round(vv.height)} scale ${vv.scale}` : '-'} · dpr ${devicePixelRatio}`);
     add('settings', JSON.stringify(settings()));
+    add('theme', `${ctx().powerUserSettings?.theme ?? '?'} · custom CSS ${String(ctx().powerUserSettings?.custom_css ?? '').length} chars`);
     add('Top Info Bar', conflict ? 'ENABLED (bar not built)' : 'not found');
     add('built', `${built} · parent ${elName(shell?.parentElement)} · mode ${settings().mode} · island open ${islandOpen} · hidden ${autoHidden}`);
     add('shell rect', rectOf(shell));
@@ -1407,6 +1408,22 @@ async function diagnose() {
                 add(`    child ${elName(ch)}`, `${rectOf(ch)} display:${cs2.display} position:${cs2.position} opacity:${cs2.opacity} visibility:${cs2.visibility}`);
             }
             add('    html', el.outerHTML.replace(/\s+/g, ' ').slice(0, 300));
+        }
+        // the buttons themselves: a theme can hide or recolor them without touching the blocks
+        const buttons = [...qrBody.querySelectorAll('.qr--button, button, .menu_button, [role="button"]')]
+            .filter(b => !b.matches('#qr--popoutTrigger, [data-ctb-id="qr--popoutTrigger"]')).slice(0, 3);
+        for (const b of buttons) {
+            const bs = getComputedStyle(b);
+            const r = b.getBoundingClientRect();
+            const atCenter = r.width && r.height ? document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) : null;
+            const faded = [];
+            for (let n = b; n && n !== qrPanel; n = n.parentElement) {
+                const ns = getComputedStyle(n);
+                if (ns.opacity !== '1' || ns.visibility !== 'visible' || ns.display === 'none' || ns.filter !== 'none' || (ns.clipPath && ns.clipPath !== 'none')) {
+                    faded.push(`${elName(n)}{op ${ns.opacity} vis ${ns.visibility} disp ${ns.display} filter ${ns.filter} clip ${ns.clipPath}}`);
+                }
+            }
+            add(`  button "${(b.textContent || '').trim().slice(0, 20)}"`, `${rectOf(b)} display:${bs.display} opacity:${bs.opacity} visibility:${bs.visibility} color:${bs.color} bg:${bs.backgroundColor} bgimg:${bs.backgroundImage.slice(0, 60)} font:${bs.fontSize} · at center ${atCenter ? (b.contains(atCenter) ? 'itself' : elName(atCenter)) : '-'} · faded by ${faded.join(' ') || '-'}`);
         }
         closePanels();
     }
