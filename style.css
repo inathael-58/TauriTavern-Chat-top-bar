@@ -373,7 +373,7 @@ body.ctb-overlay #chat {
     display: flex !important;
 }
 
-#ctbQrBody .ctb-absorbed > :not(#qr--popoutTrigger) {
+#ctbQrBody .ctb-absorbed > :not(#qr--popoutTrigger, [data-ctb-id="qr--popoutTrigger"]) {
     position: static !important;
     transform: none !important;
     height: auto !important;
@@ -385,7 +385,12 @@ body.ctb-overlay #chat {
 }
 
 /* Quick Reply's own pop-out would pull the bar out of the panel again */
-#ctbQrBody #qr--popoutTrigger {
+#ctbQrBody :is(#qr--popoutTrigger, [data-ctb-id="qr--popoutTrigger"]) {
+    display: none !important;
+}
+
+/* The real block stays in place, hidden, while the panel shows its copy (taps go to the real one) */
+.ctb-mirrored:not(.ctb-clone) {
     display: none !important;
 }
 

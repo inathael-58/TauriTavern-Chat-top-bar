@@ -18,7 +18,7 @@
 
 import { installThemePalette } from './theme-palette.js';
 
-const VERSION = '1.0.1';
+const VERSION = '1.0.2';
 const MODULE = 'chatTopBar';
 const LOG = '[Chat Top Bar]';
 const BASE_URL = new URL('.', import.meta.url);
@@ -66,7 +66,8 @@ const save = () => ctx().saveSettingsDebounced?.();
 // Small log for the diagnostics report (phones have no console).
 const diagLog = [];
 function diag(msg) {
-    diagLog.push(`${new Date().toISOString().slice(11, 23)} ${msg}`);
+    const text = String(msg);
+    diagLog.push(`${new Date().toISOString().slice(11, 23)} ${text.length > 300 ? text.slice(0, 300) + '…' : text}`);
     if (diagLog.length > 40) diagLog.shift();
 }
 window.addEventListener('error', e => { if (String(e.filename || '').startsWith(BASE_URL.href)) diag(`window error ${e.message} @${String(e.filename).slice(BASE_URL.href.length)}:${e.lineno}`); });
@@ -293,7 +294,8 @@ function build() {
         qrPanel.hidden = true;
         qrPanel.innerHTML = `<div class="ctb-pop-empty">ยังไม่มีปุ่ม Quick Reply · เปิด set ใน Extensions → Quick Reply แล้วปุ่มจะมาอยู่ที่นี่</div><div id="ctbQrBody"></div>`;
         qrBody = qrPanel.querySelector('#ctbQrBody');
-        qrBody.addEventListener('click', onQrClick);
+        qrBody.addEventListener('click', onQrEvent);
+        qrBody.addEventListener('contextmenu', onQrEvent);
 
         searchPanel = document.createElement('div');
         searchPanel.id = 'ctbSearchPanel';
@@ -696,7 +698,7 @@ function positionPanel() {
 }
 
 function onDocClick(e) {
-    if (!shell) return;
+    if (!shell || forwarding) return; // a tap passed from the panel to a real Quick Reply button
     const t = e.target;
     if (!(t instanceof Node)) return;
     const inside = shell.contains(t) || qrPanel?.contains(t) || searchPanel?.contains(t);
@@ -734,54 +736,200 @@ function onKey(e) {
 
 // ---------------------------------------------------------------- Quick Reply
 
-const moved = new Map(); // element -> { parent, next } so it can go back where it came from
+// Two ways to bring a block into the panel:
+// - mirror: the block stays where it is (hidden) and the panel shows a copy whose taps go to the
+//   real buttons. Used for #qr--bar: Quick Reply and TavernHelper (bot scripts) both expect it
+//   inside #send_form, and TavernHelper builds a new one there the moment it goes missing. Moving
+//   it out started an endless loop: a new empty bar every few milliseconds, all piling up in the
+//   panel (the long empty panel) while the script buttons stayed above the send box.
+// - move: the block itself goes into the panel (other blocks the user picked), so sliders and
+//   inputs in it keep working. A block whose owner keeps rebuilding it switches to mirror.
+const moved = new Map();          // element -> { parent, next, sel } so it can go back where it came from
+const mirrors = new Map();        // original -> { sel, clone, map, obs, raf }
+const cloneOwner = new WeakMap(); // clone -> original
+const MIRROR_ALWAYS = new Set(['#qr--bar']);
+const loopSels = new Set();       // move selectors caught in a rebuild loop (this session)
+const moveRounds = new Map();     // selector -> times a pass had to move a fresh element
+let forwarding = false;           // a tap is being passed to the real button
 
 function qrSelectors() {
     const s = settings();
     const list = [];
     if (s.qrMove) list.push('#qr--bar');
     for (const part of String(s.qrExtra || '').split(',')) if (part.trim()) list.push(part.trim());
-    return list;
+    return [...new Set(list)];
 }
+
+const isMirrorSel = sel => MIRROR_ALWAYS.has(sel) || loopSels.has(sel);
+const isOurs = el => !!(shell?.contains(el) || qrPanel?.contains(el) || (qrPanel && el.contains(qrPanel)));
 
 function absorb() {
     if (!qrBody || conflict) return;
-    for (const el of [...moved.keys()]) if (!el.isConnected) moved.delete(el); // Quick Reply threw it away
-    const wanted = new Set();
-    const sels = qrSelectors();
-    // A selector like "#send_form > div.x" stops matching once the block is in the panel: keep what
-    // a still-listed selector moved.
-    for (const [el, from] of moved) if (qrBody.contains(el) && sels.includes(from.sel)) wanted.add(el);
-    for (const sel of sels) {
+    for (const el of [...moved.keys()]) if (!el.isConnected) moved.delete(el); // its owner threw it away
+    const order = [];           // what the panel should hold, in order
+    const keepMoved = new Set();
+    const keepMirror = new Set();
+    let loopFound = false;
+    for (const sel of qrSelectors()) {
         let found;
-        try { found = document.querySelectorAll(sel); } catch { diag(`bad selector ${sel}`); continue; }
-        for (const el of found) {
-            if (shell?.contains(el) || qrPanel.contains(el) || el.contains(qrPanel)) { if (qrBody.contains(el)) wanted.add(el); continue; }
-            if (!moved.has(el)) moved.set(el, { parent: el.parentElement, next: el.nextSibling, sel });
-            el.classList.add('ctb-absorbed');
-            qrBody.append(el);
-            wanted.add(el);
+        try { found = [...document.querySelectorAll(sel)]; } catch { diag(`bad selector ${sel}`); continue; }
+        if (isMirrorSel(sel)) {
+            for (const el of found) {
+                if (isOurs(el) || keepMirror.has(el) || moved.has(el)) continue;
+                const m = mirrors.get(el) ?? mirror(el, sel);
+                if (!el.classList.contains('ctb-mirrored')) el.classList.add('ctb-mirrored'); // its owner reset the class
+                keepMirror.add(el);
+                order.push(m.clone);
+            }
+            continue;
         }
+        // A selector like "#send_form > div.x" stops matching once the block is in the panel: keep
+        // what a still-listed selector moved.
+        for (const [el, from] of moved) if (from.sel === sel && qrBody.contains(el) && !keepMoved.has(el)) { keepMoved.add(el); order.push(el); }
+        let fresh = false;
+        for (const el of found) {
+            if (isOurs(el) || keepMoved.has(el) || mirrors.has(el)) continue;
+            if (!moved.has(el)) { moved.set(el, { parent: el.parentElement, next: el.nextSibling, sel }); fresh = true; }
+            el.classList.add('ctb-absorbed');
+            keepMoved.add(el);
+            order.push(el);
+        }
+        if (fresh && noteMoveRound(sel)) loopFound = true;
     }
-    // Things no longer wanted (setting turned off) go back.
-    for (const el of [...moved.keys()]) if (!wanted.has(el) && el.isConnected && qrBody.contains(el)) release(el);
+    for (const el of [...moved.keys()]) {
+        if (keepMoved.has(el)) continue;
+        if (qrBody.contains(el)) release(el); else moved.delete(el);
+    }
+    for (const el of [...mirrors.keys()]) if (!keepMirror.has(el) || !el.isConnected) unmirror(el);
+    // Touch the panel only when its order changed.
+    const cur = [...qrBody.children];
+    if (order.length !== cur.length || order.some((el, i) => cur[i] !== el)) qrBody.append(...order);
     syncQr();
+    if (loopFound) setTimeout(absorb, 0); // the looping selector is now mirrored: put its blocks back
+}
+
+/** True when this selector's blocks keep coming back new: their owner rebuilds whatever we take. */
+function noteMoveRound(sel) {
+    const now = Date.now();
+    const times = (moveRounds.get(sel) ?? []).filter(t => now - t < 10000);
+    times.push(now);
+    moveRounds.set(sel, times);
+    if (times.length < 3) return false;
+    loopSels.add(sel);
+    diag(`loop: ${sel} rebuilt ${times.length}x in 10s, mirroring it instead`);
+    return true;
+}
+
+function mirror(orig, sel) {
+    const m = { sel, clone: null, map: null, obs: null, raf: 0 };
+    mirrors.set(orig, m);
+    orig.classList.add('ctb-mirrored');
+    renderClone(orig, m);
+    m.obs = new MutationObserver(() => {
+        cancelAnimationFrame(m.raf);
+        m.raf = requestAnimationFrame(() => { if (mirrors.get(orig) === m && orig.isConnected) renderClone(orig, m); });
+    });
+    m.obs.observe(orig, { childList: true, subtree: true, attributes: true, characterData: true });
+    diag(`mirror ${elName(orig)} (${sel})`);
+    return m;
+}
+
+/** A fresh copy of the original, with a map from each copied element to the real one. */
+function renderClone(orig, m) {
+    const clone = orig.cloneNode(true);
+    const map = new WeakMap();
+    (function pair(c, o) {
+        map.set(c, o);
+        for (let i = 0; i < c.children.length && i < o.children.length; i++) pair(c.children[i], o.children[i]);
+    })(clone, orig);
+    clone.classList.remove('ctb-mirrored');
+    clone.classList.add('ctb-absorbed', 'ctb-clone');
+    // The copy keeps the root id so Quick Reply's styles still apply; inner ids would be duplicates.
+    for (const el of clone.querySelectorAll('[id]')) { el.dataset.ctbId = el.id; el.removeAttribute('id'); }
+    const old = m.clone;
+    m.clone = clone;
+    m.map = map;
+    cloneOwner.set(clone, orig);
+    if (old?.parentElement) old.replaceWith(clone);
+    syncQr();
+}
+
+function unmirror(orig) {
+    const m = mirrors.get(orig);
+    if (!m) return;
+    mirrors.delete(orig);
+    m.obs?.disconnect();
+    cancelAnimationFrame(m.raf);
+    m.clone?.remove();
+    orig.classList.remove('ctb-mirrored');
 }
 
 function release(el) {
     const from = moved.get(el);
     moved.delete(el);
     el.classList.remove('ctb-absorbed');
-    if (el.id === 'qr--bar') {
-        const form = $id('send_form');
-        if (form) { form.prepend(el); return; }
-    }
     if (from?.parent?.isConnected) from.parent.insertBefore(el, from.next?.parentElement === from.parent ? from.next : null);
     else el.remove();
 }
 
 function releaseAbsorbed() {
     for (const el of [...moved.keys()]) if (el.isConnected) release(el); else moved.delete(el);
+    for (const el of [...mirrors.keys()]) unmirror(el);
+}
+
+/** Taps on a copy go to the matching element of the real block, with the same position. */
+function forwardToReal(e) {
+    const t = e.target instanceof Element ? e.target : e.target?.parentElement;
+    const root = t?.closest('.ctb-clone');
+    if (!root || !qrBody?.contains(root)) return false;
+    const orig = cloneOwner.get(root);
+    const m = orig && mirrors.get(orig);
+    let real = null;
+    for (let n = t; n && !real; n = n === root ? null : n.parentElement) real = m?.map.get(n) ?? null;
+    if (e.type === 'click') e.preventDefault(); // a copied link must not open twice
+    e.stopPropagation();
+    if (!real?.isConnected) { diag('tap on an outdated copy'); absorb(); return true; }
+    const init = {
+        bubbles: true, cancelable: true, composed: true, view: window, detail: e.detail,
+        clientX: e.clientX, clientY: e.clientY, screenX: e.screenX, screenY: e.screenY,
+        button: e.button, buttons: e.buttons, ctrlKey: e.ctrlKey, shiftKey: e.shiftKey, altKey: e.altKey, metaKey: e.metaKey,
+    };
+    let notCancelled = true;
+    forwarding = true;
+    try { notCancelled = real.dispatchEvent(new MouseEvent(e.type, init)); } finally { forwarding = false; }
+    if (!notCancelled) e.preventDefault();
+    keepCtxMenuOnScreen(e.clientY);
+    return true;
+}
+
+/** Quick Reply opens its menu upward from the tap, which goes off the top of the screen up here. */
+function keepCtxMenuOnScreen(y) {
+    requestAnimationFrame(() => {
+        const menu = document.querySelector('.ctx-blocker .ctx-menu');
+        if (!menu) return;
+        const r = menu.getBoundingClientRect();
+        const vw = document.documentElement.clientWidth || innerWidth;
+        if (r.top < 8) {
+            menu.style.bottom = 'auto';
+            menu.style.top = `${Math.round(Math.max(8, Math.min(y, innerHeight - r.height - 8)))}px`;
+        }
+        if (r.right > vw - 8) menu.style.left = `${Math.round(Math.max(8, vw - r.width - 8))}px`;
+    });
+}
+
+function onQrEvent(e) {
+    forwardToReal(e);
+    if (e.type !== 'click') return;
+    const b = e.target.closest?.('.qr--button, button, .menu_button, [role="button"]');
+    if (!b || settings().qrKeepOpen) return;
+    // A button that opens Quick Reply's own menu keeps the panel; everything else closes it.
+    setTimeout(() => { if (!document.querySelector('.ctx-blocker, .qr--ctxMenu, .ctx-menu')) closePanels(); }, 150);
+}
+
+/** Is this element (or the block around it) already shown in the panel? */
+function inPanel(el) {
+    for (let n = el; n; n = n.parentElement) if (mirrors.has(n) || (moved.has(n) && qrBody?.contains(n))) return true;
+    return false;
 }
 
 // ---- pick a block above the send bar by tapping it
@@ -826,7 +974,7 @@ function selectorFor(el) {
 }
 
 function onPickClick(e) {
-    if (!picking) return;
+    if (!picking || forwarding) return;
     const t = e.target;
     if (!(t instanceof Element) || t.closest(PICK_IGNORE)) return; // let the user close the drawer etc.
     e.preventDefault();
@@ -841,15 +989,21 @@ function onPickClick(e) {
     }
     const sel = selectorFor(block);
     const s = settings();
-    const list = String(s.qrExtra || '').split(',').map(x => x.trim()).filter(Boolean);
-    if (!list.includes(sel)) list.push(sel);
-    s.qrExtra = list.join(', ');
-    save();
-    const input = $id('ctb_qr_extra');
-    if (input) input.value = s.qrExtra;
-    diag(`picked ${sel}`);
+    const already = qrSelectors().includes(sel);
+    if (!already) {
+        const list = String(s.qrExtra || '').split(',').map(x => x.trim()).filter(Boolean);
+        list.push(sel);
+        s.qrExtra = list.join(', ');
+        save();
+        const input = $id('ctb_qr_extra');
+        if (input) input.value = s.qrExtra;
+    }
     absorb();
-    toast.ok(`ย้าย ${esc(sel)} เข้าปุ่มสายฟ้าแล้ว · เอาออกได้ที่ช่อง ย้ายส่วนอื่นด้วย`);
+    const ok = inPanel(block);
+    diag(`picked ${sel}${already ? ' (already listed)' : ''} → ${ok ? 'in panel' : 'NOT in panel'}`);
+    if (!ok) toast.warn(`ย้าย ${esc(sel)} ไม่สำเร็จ · กด ตรวจปัญหา แล้วส่งรายงานมาได้เลย`);
+    else if (already) toast.info(`${esc(sel)} อยู่ในปุ่มสายฟ้าอยู่แล้ว`);
+    else toast.ok(`ย้าย ${esc(sel)} เข้าปุ่มสายฟ้าแล้ว · เอาออกได้ที่ช่อง ย้ายส่วนอื่นด้วย`);
 }
 
 function qrCount() {
@@ -858,6 +1012,7 @@ function qrCount() {
     // count the outermost buttons only
     let n = 0;
     for (const el of all) {
+        if (el.matches('#qr--popoutTrigger, [data-ctb-id="qr--popoutTrigger"]')) continue; // hidden in the panel
         const off = el.closest('.qr--hidden, [hidden]');
         if (off && qrBody.contains(off)) continue;
         let p = el.parentElement, nested = false;
@@ -875,13 +1030,6 @@ function syncQr() {
     btn.qr.querySelector('.ctb-badge').textContent = n > 0 ? String(n > 99 ? '99+' : n) : '';
     btn.qr.title = n > 0 ? `Quick Reply (${n} ปุ่ม)` : 'Quick Reply';
     qrPanel?.classList.toggle('ctb-empty', n === 0);
-}
-
-function onQrClick(e) {
-    const b = e.target.closest?.('.qr--button, button, .menu_button, [role="button"]');
-    if (!b || settings().qrKeepOpen) return;
-    // A button that opens Quick Reply's own menu keeps the panel; everything else closes it.
-    setTimeout(() => { if (!document.querySelector('.ctx-blocker, .qr--ctxMenu, .ctx-menu')) closePanels(); }, 150);
 }
 
 // ---------------------------------------------------------------- search
@@ -1186,6 +1334,12 @@ function elName(el) {
     const cls = typeof el.className === 'string' && el.className.trim() ? '.' + el.className.trim().split(/\s+/).slice(0, 3).join('.') : '';
     return `${el.tagName?.toLowerCase()}${el.id ? '#' + el.id : ''}${cls}`;
 }
+/** "div#qr--bar x3 | div.foo" — repeats counted instead of listed. */
+function countNames(els) {
+    const counts = new Map();
+    for (const el of els) { const n = elName(el); counts.set(n, (counts.get(n) ?? 0) + 1); }
+    return [...counts].map(([n, c]) => (c > 1 ? `${n} x${c}` : n)).join(' | ');
+}
 const rectOf = el => { if (!el) return '-'; const r = el.getBoundingClientRect(); return `${Math.round(r.left)},${Math.round(r.top)} ${Math.round(r.width)}x${Math.round(r.height)}`; };
 
 function fixedBreakers(el) {
@@ -1228,9 +1382,13 @@ async function diagnose() {
     add('chat list', `${chatsCache.length} for ${chatsOwner || '-'} (now ${ownerKey()}) · loading ${!!chatsLoading} · error ${chatsError || '-'} · dropdown ${chatSelect ? `${chatSelect.options.length} options, value "${chatSelect.value}", disabled ${chatSelect.disabled}` : '-'}`);
     add('imports', `script.js ${Object.keys(ST).length ? 'ok' : 'failed'} · group-chats.js ${Object.keys(GROUPS).length ? 'ok' : 'failed'}`);
     add('ST buttons', ['option_select_chat', 'option_start_new_chat', 'option_close_chat', 'mes_stop', 'connection_profiles'].map(id => `${id}:${$id(id) ? 'ok' : 'missing'}`).join(' '));
-    add('form_sheld', [...($id('form_sheld')?.children ?? [])].map(el => `${elName(el)} ${rectOf(el)}`).join(' | ') || '-');
-    add('send form', [...($id('send_form')?.children ?? [])].map(el => `${elName(el)} ${rectOf(el)}`).join(' | ') || '-');
-    add('moved into panel', [...moved.keys()].map(elName).join(' | ') || '-');
+    const kids = el => [...(el?.children ?? [])].slice(0, 12).map(k => `${elName(k)} ${rectOf(k)}`).join(' | ') + ((el?.children.length ?? 0) > 12 ? ` | …${el.children.length - 12} more` : '');
+    add('form_sheld', kids($id('form_sheld')) || '-');
+    add('send form', kids($id('send_form')) || '-');
+    add('qr bars', `${document.querySelectorAll('#qr--bar').length} in page · ${$id('send_form')?.querySelectorAll('#qr--bar').length ?? 0} in send form`);
+    add('mirrored', [...mirrors].map(([o, m]) => `${elName(o)} (${m.sel}) ${o.children.length} children`).join(' | ') || '-');
+    add('moved into panel', countNames([...moved.keys()]) || '-');
+    add('loop selectors', [...loopSels].join(', ') || '-');
     add('quick reply buttons', qrCount());
     add('docked by others', [...(bar?.children ?? [])].filter(el => !Object.values(btn).includes(el) && el !== chatSelect).map(elName).join(' | ') || '-');
     const br = fixedBreakers(shell);
@@ -1239,15 +1397,16 @@ async function diagnose() {
     if (built && !btn.qr.hidden) {
         showPanel('qr');
         await new Promise(r => setTimeout(r, 400));
-        add('qr panel', `${rectOf(qrPanel)} scrollH ${qrPanel.scrollHeight} · body ${rectOf(qrBody)}`);
-        for (const el of qrBody.children) {
+        add('qr panel', `${rectOf(qrPanel)} scrollH ${qrPanel.scrollHeight} · body ${rectOf(qrBody)} · ${qrBody.children.length} blocks: ${countNames([...qrBody.children])}`);
+        // a few blocks only: a report too long to paste helps nobody
+        for (const el of [...qrBody.children].slice(0, 4)) {
             const st = getComputedStyle(el);
-            add(`  moved ${elName(el)}`, `${rectOf(el)} display:${st.display} position:${st.position} height:${st.height} opacity:${st.opacity} visibility:${st.visibility} overflow:${st.overflow}`);
-            for (const ch of [...el.children].slice(0, 4)) {
+            add(`  block ${elName(el)}`, `${rectOf(el)} display:${st.display} position:${st.position} height:${st.height} opacity:${st.opacity} visibility:${st.visibility} overflow:${st.overflow}`);
+            for (const ch of [...el.children].slice(0, 3)) {
                 const cs2 = getComputedStyle(ch);
                 add(`    child ${elName(ch)}`, `${rectOf(ch)} display:${cs2.display} position:${cs2.position} opacity:${cs2.opacity} visibility:${cs2.visibility}`);
             }
-            add('    html', el.outerHTML.replace(/\s+/g, ' ').slice(0, 500));
+            add('    html', el.outerHTML.replace(/\s+/g, ' ').slice(0, 300));
         }
         closePanels();
     }
@@ -1333,7 +1492,7 @@ function watch() {
     // Quick Reply rebuilds its bar inside the send form whenever its settings change.
     const form = $id('form_sheld') ?? $id('send_form');
     if (form) new MutationObserver(() => { if (qrSelectors().length && built) absorbSoon(); }).observe(form, { childList: true, subtree: true });
-    setInterval(() => { if (built && qrSelectors().length) absorb(); }, 3000);
+    setInterval(() => { if (built && (qrSelectors().length || mirrors.size || moved.size)) absorb(); }, 3000);
 
     // Chat Manager: when it closes, chats may have been renamed or deleted.
     const pop = $id('shadow_select_chat_popup');
@@ -1369,6 +1528,15 @@ function watch() {
     setTimeout(() => obs.disconnect(), 60000);
 }
 
+/** #qr--bar picked by hand while "move Quick Reply" is on is a duplicate, and would keep the bar
+ *  in the panel after that option is turned off. */
+function tidySettings() {
+    const s = settings();
+    const list = String(s.qrExtra || '').split(',').map(x => x.trim()).filter(Boolean);
+    const kept = [...new Set(list)].filter(x => !(s.qrMove && x === '#qr--bar'));
+    if (kept.join(', ') !== list.join(', ')) { s.qrExtra = kept.join(', '); save(); diag('tidied qrExtra'); }
+}
+
 let absorbTimer = 0;
 function absorbSoon() {
     clearTimeout(absorbTimer);
@@ -1380,6 +1548,7 @@ async function init() {
     globalThis.ChatTopBar = { version: VERSION, diagnose };
     try { installThemePalette({ prefix: 'ctb' }); } catch (err) { console.warn(LOG, 'theme palette', err); }
     settings();
+    tidySettings();
     await loadModules();
     renderSettings();
     watch();
