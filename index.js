@@ -1,0 +1,1269 @@
+/**
+ * Chat Top Bar — a redesigned chat top bar for TauriTavern (also runs on SillyTavern).
+ *
+ * Replaces the "Top Info Bar" extension and keeps its element ids, so themes that draw
+ * icons for #extensionTopBar… and extensions that dock into the bar (Preset Formatting's
+ * preset dropdown in #extensionConnectionProfiles, Memory Hub's button) keep working.
+ *
+ *   [plug] [chat ▾] [search] [quick reply] [Chat Manager] [new chat] [close]
+ *
+ * - The old chat-list sidebar button is gone: the dropdown lists the chats and the Chat Manager
+ *   (SillyTavern's Chat History popup, renamed) shows the details and does the managing.
+ * - Rename and delete moved into the Chat Manager (fewer accidental deletes).
+ * - Quick Reply's bar (and anything else listed in the settings) moves out of the send form
+ *   into a panel under the bar, so bot script buttons stop eating the screen.
+ * - Three looks: legacy (like the old bar), full (full width, under the top bar), island (a
+ *   floating pill that shows the chat name and live generation state, tap to expand).
+ */
+
+import { installThemePalette } from './theme-palette.js';
+
+const VERSION = '1.0.0';
+const MODULE = 'chatTopBar';
+const LOG = '[Chat Top Bar]';
+const BASE_URL = new URL('.', import.meta.url);
+const FILES = ['index.js', 'style.css', 'theme-palette.js', 'manifest.json'];
+const NARROW = '(max-width: 600px)';
+
+const DEFAULTS = Object.freeze({
+    mode: 'legacy',         // legacy | full | island
+    opacity: 100,           // % of the theme's own UI background alpha
+    blurTheme: true,        // use the theme's blur strength
+    blur: 10,               // px, when blurTheme is off
+    blurNarrow: false,      // blur on screens under 600px too (blur over a scrolling chat is slow on phones)
+    offset: 0,              // px added to the distance from the top bar (full / island)
+    islandCompact: true,    // island starts as a small pill, tap to expand
+    autoHide: true,         // hide while the user scrolls down (full / island)
+    showStop: true,         // stop button in the bar while a reply is being written
+    qrMove: true,           // move Quick Reply's bar into the panel
+    qrKeepOpen: false,      // keep the panel open after pressing a button
+    qrExtra: '',            // more CSS selectors to move into the panel
+    showConnection: false,  // connection profile row open
+});
+
+// ---------------------------------------------------------------- basics
+
+const ctx = () => SillyTavern.getContext();
+const $id = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+const toast = {
+    ok: m => globalThis.toastr?.success(m, 'Chat Top Bar'),
+    info: m => globalThis.toastr?.info(m, 'Chat Top Bar'),
+    warn: m => globalThis.toastr?.warning(m, 'Chat Top Bar'),
+    err: m => globalThis.toastr?.error(m, 'Chat Top Bar'),
+};
+
+function settings() {
+    const all = ctx().extensionSettings;
+    all[MODULE] ??= {};
+    const s = all[MODULE];
+    for (const [k, v] of Object.entries(DEFAULTS)) if (s[k] === undefined) s[k] = v;
+    return s;
+}
+const save = () => ctx().saveSettingsDebounced?.();
+
+// Small log for the diagnostics report (phones have no console).
+const diagLog = [];
+function diag(msg) {
+    diagLog.push(`${new Date().toISOString().slice(11, 23)} ${msg}`);
+    if (diagLog.length > 40) diagLog.shift();
+}
+window.addEventListener('error', e => { if (String(e.filename || '').startsWith(BASE_URL.href)) diag(`window error ${e.message} @${String(e.filename).slice(BASE_URL.href.length)}:${e.lineno}`); });
+window.addEventListener('unhandledrejection', e => { if (String(e.reason?.stack || '').includes(BASE_URL.href)) diag(`unhandled ${e.reason?.message ?? e.reason}`); });
+
+/** Runs fn and reports a failure instead of letting it vanish inside an event handler. */
+function guard(where, fn) {
+    return async (...args) => {
+        try { return await fn(...args); } catch (err) {
+            console.error(LOG, where, err);
+            diag(`ERROR ${where}: ${err?.stack || err}`);
+            toast.err(`${esc(where)}: ${esc(err?.message || err)}`);
+        }
+    };
+}
+
+// SillyTavern modules. The extension sits in scripts/extensions/third-party/<name>/, which is the
+// same on SillyTavern and TauriTavern. If an import fails we fall back to getContext().
+let ST = {};
+let GROUPS = {};
+let UTILS = {};
+async function loadModules() {
+    const tryImport = async p => { try { return await import(p); } catch (err) { diag(`import ${p} failed: ${err?.message}`); return {}; } };
+    [ST, GROUPS, UTILS] = await Promise.all([
+        tryImport('../../../../script.js'),
+        tryImport('../../../group-chats.js'),
+        tryImport('../../../utils.js'),
+    ]);
+}
+
+// ---------------------------------------------------------------- chat state
+
+function currentChatId() {
+    try { return ctx().getCurrentChatId?.() ?? null; } catch { return null; }
+}
+function hasCharacter() {
+    const c = ctx();
+    return !!c.groupId || (c.characterId !== undefined && c.characterId !== null && c.characterId !== '');
+}
+function hasChat() { return hasCharacter() && !!currentChatId(); }
+
+function chatOwnerName() {
+    const c = ctx();
+    if (c.groupId) return c.groups?.find(g => String(g.id) === String(c.groupId))?.name ?? '';
+    return c.characters?.[c.characterId]?.name ?? c.name2 ?? '';
+}
+
+let generating = false;
+function readGenerating() {
+    const stop = $id('mes_stop');
+    if (!stop) return false;
+    return getComputedStyle(stop).display !== 'none';
+}
+
+const stripExt = s => String(s ?? '').replace(/\.jsonl$/i, '');
+
+function toTime(v) {
+    if (v === undefined || v === null || v === '') return 0;
+    try {
+        const m = UTILS.timestampToMoment?.(v);
+        if (m?.isValid?.()) return m.valueOf();
+    } catch { /* fall through */ }
+    if (typeof v === 'number') return v;
+    const t = Date.parse(String(v).replace(/(\d)(am|pm)$/i, '$1 $2'));
+    return Number.isNaN(t) ? 0 : t;
+}
+
+async function fetchCharacterChats() {
+    const c = ctx();
+    const ch = c.characters?.[c.characterId];
+    if (!ch) return [];
+    const res = await fetch('/api/characters/chats', {
+        method: 'POST',
+        headers: c.getRequestHeaders(),
+        body: JSON.stringify({ avatar_url: ch.avatar, simple: true }),
+    });
+    if (!res.ok) throw new Error(`chat list ${res.status}`);
+    return res.json();
+}
+
+/** Chats of the open character or group, newest first. */
+async function listChats() {
+    const c = ctx();
+    let list = [];
+    if (c.groupId) {
+        const fn = GROUPS.getGroupPastChats ?? c.getGroupPastChats;
+        if (fn) list = await fn(c.groupId);
+        else list = (c.groups?.find(g => String(g.id) === String(c.groupId))?.chats ?? []).map(id => ({ file_name: id }));
+    } else if (hasCharacter()) {
+        const fn = ST.getPastCharacterChats ?? c.getPastCharacterChats;
+        list = fn ? await fn(c.characterId) : await fetchCharacterChats();
+    }
+    const arr = Array.isArray(list) ? list : Object.values(list ?? {});
+    return arr
+        .filter(x => x && typeof x === 'object' && x.file_name)
+        .map(x => ({
+            id: stripExt(x.file_name),
+            last: x.last_mes,
+            time: toTime(x.last_mes),
+            count: x.chat_items ?? x.message_count,
+            size: x.file_size,
+        }))
+        .sort((a, b) => b.time - a.time);
+}
+
+async function openChat(id) {
+    if (!id || id === currentChatId()) return;
+    if (generating) { toast.info('กำลังเขียนคำตอบอยู่ กดหยุดก่อนแล้วค่อยเปลี่ยนแชท'); syncChatSelect(); return; }
+    const c = ctx();
+    diag(`open chat ${id}`);
+    if (c.groupId) await (GROUPS.openGroupChat ?? c.openGroupChat)(c.groupId, id);
+    else await (ST.openCharacterChat ?? c.openCharacterChat)(id);
+}
+
+// ---------------------------------------------------------------- DOM
+
+let shell = null;       // wrapper: rows + docked panels of other extensions
+let bar = null;         // #extensionTopBar (the button row)
+let chatSelect = null;  // #extensionTopBarChatName
+let connRow = null;     // #extensionConnectionProfiles
+let connSelect = null;
+let connStatus = null;
+let pill = null;        // island pill
+let qrPanel = null;
+let qrBody = null;
+let searchPanel = null;
+let searchInput = null;
+let searchResults = null;
+let built = false;
+let conflict = false;
+
+const btn = {};
+
+function icon(id, cls, title, onClick) {
+    const el = document.createElement('i');
+    el.id = id;
+    el.className = `fa-fw fa-solid ${cls} ctb-btn`;
+    el.title = title;
+    el.setAttribute('role', 'button');
+    el.setAttribute('aria-label', title);
+    el.tabIndex = 0;
+    const run = guard(title, onClick);
+    el.addEventListener('click', e => { e.preventDefault(); run(e); });
+    el.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); run(e); } });
+    return el;
+}
+
+function build() {
+    if (built) return;
+    built = true;
+    try {
+        shell = document.createElement('div');
+        shell.id = 'ctbShell';
+        shell.className = 'ctb-shell';
+
+        bar = document.createElement('div');
+        bar.id = 'extensionTopBar';
+
+        btn.conn = icon('extensionTopBarToggleConnectionProfiles', 'fa-plug', 'Connection profile', toggleConnection);
+
+        chatSelect = document.createElement('select');
+        chatSelect.id = 'extensionTopBarChatName';
+        chatSelect.title = 'เลือกแชท';
+        chatSelect.addEventListener('change', guard('เปิดแชท', () => openChat(chatSelect.value)));
+
+        btn.search = icon('extensionTopBarSearchButton', 'fa-magnifying-glass', 'ค้นหา (Ctrl+K)', () => togglePanel('search'));
+
+        btn.qr = document.createElement('div');
+        btn.qr.id = 'extensionTopBarQuickReply';
+        btn.qr.className = 'ctb-btn ctb-btn-wrap';
+        btn.qr.title = 'Quick Reply';
+        btn.qr.setAttribute('role', 'button');
+        btn.qr.setAttribute('aria-label', 'Quick Reply');
+        btn.qr.tabIndex = 0;
+        btn.qr.innerHTML = '<i class="fa-fw fa-solid fa-bolt"></i><span class="ctb-badge"></span>';
+        const qrRun = guard('Quick Reply', () => togglePanel('qr'));
+        btn.qr.addEventListener('click', e => { e.preventDefault(); qrRun(); });
+        btn.qr.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); qrRun(); } });
+
+        btn.stop = icon('extensionTopBarStop', 'fa-circle-stop', 'หยุดเขียน', stopGeneration);
+        btn.manager = icon('extensionTopBarChatManager', 'fa-address-book', 'Chat Manager', openChatManager);
+        btn.newChat = icon('extensionTopBarNewChat', 'fa-comments', 'แชทใหม่', () => clickST('option_start_new_chat'));
+        btn.close = icon('extensionTopBarCloseChat', 'fa-xmark', 'ปิดแชท', () => clickST('option_close_chat'));
+
+        bar.append(btn.conn, chatSelect, btn.search, btn.qr, btn.stop, btn.manager, btn.newChat, btn.close);
+
+        // Connection profile row: same ids and children as Top Info Bar, so Preset Formatting
+        // can put its preset dropdown in front of it.
+        connRow = document.createElement('div');
+        connRow.id = 'extensionConnectionProfiles';
+        connSelect = document.createElement('select');
+        connSelect.id = 'extensionConnectionProfilesSelect';
+        connSelect.title = 'สลับ connection profile';
+        connSelect.addEventListener('change', guard('สลับ connection profile', () => switchProfile(connSelect.value)));
+        connStatus = document.createElement('div');
+        connStatus.id = 'extensionConnectionProfilesStatus';
+        connRow.append(connSelect, connStatus);
+
+        pill = document.createElement('div');
+        pill.id = 'ctbPill';
+        pill.setAttribute('role', 'button');
+        pill.tabIndex = 0;
+        pill.title = 'แตะเพื่อขยาย';
+        pill.innerHTML = `
+            <span class="ctb-pill-dot"></span>
+            <span class="ctb-pill-name"></span>
+            <span class="ctb-pill-state"></span>
+            <i class="fa-fw fa-solid fa-circle-stop ctb-pill-stop" role="button" tabindex="0" title="หยุดเขียน" aria-label="หยุดเขียน"></i>`;
+        pill.addEventListener('click', guard('Island', e => {
+            if (e.target.closest('.ctb-pill-stop')) { stopGeneration(); return; }
+            setIslandOpen(true);
+        }));
+        pill.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setIslandOpen(true); } });
+
+        shell.append(pill, bar, connRow);
+        shell.addEventListener('touchstart', () => {}, { passive: true }); // lets :active show on iPhone
+
+        // Panels live in <body>: the bar has backdrop-filter, which would trap position:fixed children.
+        qrPanel = document.createElement('div');
+        qrPanel.id = 'ctbQrPanel';
+        qrPanel.className = 'ctb-pop';
+        qrPanel.hidden = true;
+        qrPanel.innerHTML = `<div class="ctb-pop-empty">ยังไม่มีปุ่ม Quick Reply · เปิด set ใน Extensions → Quick Reply แล้วปุ่มจะมาอยู่ที่นี่</div><div id="ctbQrBody"></div>`;
+        qrBody = qrPanel.querySelector('#ctbQrBody');
+        qrBody.addEventListener('click', onQrClick);
+
+        searchPanel = document.createElement('div');
+        searchPanel.id = 'ctbSearchPanel';
+        searchPanel.className = 'ctb-pop';
+        searchPanel.hidden = true;
+        searchPanel.innerHTML = `
+            <div class="ctb-search-head">
+                <i class="fa-fw fa-solid fa-magnifying-glass"></i>
+                <input id="extensionTopBarSearchInput" type="search" class="text_pole" placeholder="ค้นหา…" autocomplete="off" enterkeyhint="search">
+            </div>
+            <div class="ctb-scope" role="tablist">
+                <button type="button" class="ctb-scope-btn" data-scope="chat" role="tab">แชทนี้</button>
+                <button type="button" class="ctb-scope-btn" data-scope="all" role="tab">ทุกแชท</button>
+            </div>
+            <div class="ctb-results" aria-live="polite"></div>`;
+        searchInput = searchPanel.querySelector('#extensionTopBarSearchInput');
+        searchResults = searchPanel.querySelector('.ctb-results');
+        searchInput.addEventListener('input', () => runSearchSoon());
+        searchInput.addEventListener('keydown', e => {
+            if (e.key === 'Enter') { e.preventDefault(); searchResults.querySelector('.ctb-result')?.click(); }
+        });
+        searchPanel.querySelector('.ctb-scope').addEventListener('click', e => {
+            const b = e.target.closest('[data-scope]');
+            if (!b) return;
+            searchScope = b.dataset.scope;
+            syncScopeButtons();
+            runSearch();
+            searchInput.focus();
+        });
+        searchResults.addEventListener('click', guard('ผลการค้นหา', onResultClick));
+
+        document.body.append(qrPanel, searchPanel);
+        place();
+        applyLook();
+        refreshAll();
+        document.dispatchEvent(new CustomEvent('ctb:ready', { detail: { version: VERSION } }));
+        diag('built');
+    } catch (err) {
+        // A half-built bar is worse than none: drop it so the next try starts clean.
+        console.error(LOG, 'build', err);
+        diag(`ERROR build: ${err?.stack || err}`);
+        toast.err(`สร้างแถบไม่สำเร็จ: ${esc(err?.message || err)}`);
+        teardown();
+    }
+}
+
+function teardown() {
+    releaseAbsorbed();
+    shell?.remove(); qrPanel?.remove(); searchPanel?.remove();
+    shell = bar = chatSelect = connRow = connSelect = connStatus = pill = null;
+    qrPanel = qrBody = searchPanel = searchInput = searchResults = null;
+    openPanel = null;
+    built = false;
+    document.body.classList.remove('ctb-overlay', 'ctb-mode-legacy', 'ctb-mode-full', 'ctb-mode-island', 'ctb-island-open');
+}
+
+// ---------------------------------------------------------------- placement and look
+
+/** Legacy sits in the chat column like the old bar; full and island float in <body>. */
+function place() {
+    if (!shell) return;
+    const s = settings();
+    const overlay = s.mode !== 'legacy';
+    if (overlay) {
+        if (shell.parentElement !== document.body) document.body.append(shell);
+    } else {
+        const sheld = $id('sheld');
+        const chat = $id('chat');
+        if (sheld && chat && (shell.parentElement !== sheld || shell.nextElementSibling !== chat)) sheld.insertBefore(shell, chat);
+    }
+    const b = document.body.classList;
+    b.toggle('ctb-overlay', overlay);
+    for (const m of ['legacy', 'full', 'island']) b.toggle(`ctb-mode-${m}`, s.mode === m);
+    shell.dataset.mode = s.mode;
+    measure();
+}
+
+let islandOpen = false;
+function setIslandOpen(open) {
+    if (!shell) return;
+    const s = settings();
+    const compact = s.mode === 'island' && s.islandCompact;
+    islandOpen = compact ? !!open : true;
+    shell.classList.toggle('ctb-collapsed', compact && !islandOpen);
+    document.body.classList.toggle('ctb-island-open', compact && islandOpen);
+    if (compact && !islandOpen) closePanels();
+    if (islandOpen) setAutoHidden(false);
+    measure();
+}
+
+function applyLook() {
+    if (!shell) return;
+    const s = settings();
+    const st = shell.style;
+    const pct = Math.max(0, Math.min(100, Number(s.opacity) || 0));
+    st.setProperty('--ctb-bg', pct >= 100 ? 'var(--SmartThemeBlurTintColor)' : `color-mix(in srgb, var(--SmartThemeBlurTintColor) ${pct}%, transparent)`);
+    const narrow = matchMedia(NARROW).matches;
+    let blur = 'none';
+    if (!narrow || s.blurNarrow) blur = s.blurTheme ? 'blur(var(--SmartThemeBlurStrength))' : (Number(s.blur) > 0 ? `blur(${Number(s.blur)}px)` : 'none');
+    st.setProperty('--ctb-blur', blur);
+    document.documentElement.style.setProperty('--ctb-offset', `${Number(s.offset) || 0}px`);
+    setIslandOpen(islandOpen);
+    syncStopButton();
+}
+
+let measureRaf = 0;
+function measure() {
+    cancelAnimationFrame(measureRaf);
+    measureRaf = requestAnimationFrame(() => {
+        if (!shell) return;
+        const root = document.documentElement.style;
+        const tops = ['top-bar', 'top-settings-holder'].map(id => $id(id)?.getBoundingClientRect().bottom ?? 0);
+        root.setProperty('--ctb-top', `${Math.round(Math.max(0, ...tops))}px`);
+        const sheld = $id('sheld')?.getBoundingClientRect();
+        if (sheld?.width) {
+            root.setProperty('--ctb-sheld-left', `${Math.round(sheld.left)}px`);
+            root.setProperty('--ctb-sheld-width', `${Math.round(sheld.width)}px`);
+        }
+        // The chat's top padding follows the resting height, so expanding the island does not
+        // shift the messages.
+        if (!(settings().mode === 'island' && settings().islandCompact && islandOpen)) {
+            root.setProperty('--ctb-h', `${Math.round(shell.getBoundingClientRect().height)}px`);
+        }
+        positionPanel();
+    });
+}
+
+// ---------------------------------------------------------------- auto-hide on scroll
+
+let autoHidden = false;
+let lastScrollTop = 0;
+let userScrollAt = 0;
+let ignoreScrollUntil = 0;
+
+function setAutoHidden(hide) {
+    if (!shell || autoHidden === hide) return;
+    autoHidden = hide;
+    shell.classList.toggle('ctb-hidden', hide);
+}
+
+function bindChatScroll() {
+    const chat = $id('chat');
+    if (!chat || chat.dataset.ctbScroll) return;
+    chat.dataset.ctbScroll = '1';
+    const mark = () => { userScrollAt = Date.now(); };
+    for (const ev of ['wheel', 'touchmove', 'keydown']) chat.addEventListener(ev, mark, { passive: true });
+    chat.addEventListener('scroll', () => {
+        const top = chat.scrollTop;
+        const delta = top - lastScrollTop;
+        if (Math.abs(delta) < 12) return;
+        lastScrollTop = top;
+        const s = settings();
+        if (!s.autoHide || s.mode === 'legacy') { setAutoHidden(false); return; }
+        // Only the user's own scrolling hides the bar; ST scrolling to a new message does not.
+        if (Date.now() < ignoreScrollUntil || Date.now() - userScrollAt > 500) return;
+        if (generating || openPanel || (s.mode === 'island' && s.islandCompact && islandOpen)) { setAutoHidden(false); return; }
+        setAutoHidden(delta > 0 && top > 40);
+    }, { passive: true });
+}
+
+// ---------------------------------------------------------------- chat dropdown
+
+let chatsCache = [];
+let chatsLoading = null;
+
+async function refreshChats() {
+    if (!chatSelect) return;
+    if (chatsLoading) return chatsLoading;
+    chatsLoading = (async () => {
+        try {
+            chatsCache = hasCharacter() ? await listChats() : [];
+        } catch (err) {
+            diag(`chat list failed: ${err?.message}`);
+            chatsCache = [];
+        } finally {
+            chatsLoading = null;
+        }
+        syncChatSelect();
+    })();
+    return chatsLoading;
+}
+
+function syncChatSelect() {
+    if (!chatSelect) return;
+    const cur = currentChatId();
+    // Don't rebuild while the list is open: on iPhone that closes the picker.
+    if (document.activeElement === chatSelect) { chatSelect.value = cur ?? ''; return; }
+    const frag = document.createDocumentFragment();
+    if (!hasChat()) {
+        const o = new Option('ไม่มีแชทที่เปิดอยู่', '');
+        o.disabled = true;
+        frag.append(o);
+    } else {
+        const list = chatsCache.some(c => c.id === cur) ? chatsCache : [{ id: cur }, ...chatsCache];
+        for (const c of list) {
+            const o = new Option(c.id, c.id);
+            const bits = [c.last ? String(c.last) : '', c.count ? `${c.count} ข้อความ` : ''].filter(Boolean);
+            if (bits.length) o.title = bits.join(' · ');
+            frag.append(o);
+        }
+    }
+    chatSelect.replaceChildren(frag);
+    chatSelect.value = cur ?? '';
+    chatSelect.disabled = !hasChat();
+    chatSelect.title = cur ? `แชท: ${cur}` : 'เลือกแชท';
+}
+
+// ---------------------------------------------------------------- buttons
+
+function clickST(id) {
+    const el = $id(id);
+    if (!el) { toast.warn(`ไม่พบปุ่ม #${esc(id)} ของ SillyTavern`); return; }
+    closePanels();
+    el.click();
+}
+
+async function openChatManager() {
+    closePanels();
+    const el = $id('option_select_chat');
+    if (!el) { toast.warn('ไม่พบ Chat History ของ SillyTavern'); return; }
+    el.click();
+    for (const ms of [0, 120, 400]) setTimeout(renameChatHistory, ms);
+}
+
+/** "Chat History" → "Chat Manager" in the popup heading (English UI only; translations stay). */
+function renameChatHistory() {
+    const host = $id('ChatHistoryCharName')?.parentElement;
+    if (!host) return;
+    const walker = document.createTreeWalker(host, NodeFilter.SHOW_TEXT);
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+        if (n.nodeValue.includes('Chat History')) n.nodeValue = n.nodeValue.replace(/Chat History/g, 'Chat Manager');
+    }
+}
+
+function stopGeneration() {
+    const el = $id('mes_stop');
+    if (el) el.click(); else ctx().stopGeneration?.();
+}
+
+function syncStopButton() {
+    if (!shell) return;
+    const show = generating && settings().showStop;
+    btn.stop.hidden = !show;
+    shell.classList.toggle('ctb-generating', generating);
+    syncPill();
+}
+
+function syncButtons() {
+    if (!bar) return;
+    const chat = hasChat();
+    const ch = hasCharacter();
+    btn.search.hidden = !chat;
+    btn.manager.hidden = !ch;
+    btn.newChat.hidden = !ch;
+    btn.close.hidden = !ch;
+    btn.conn.classList.toggle('ctb-on', !!settings().showConnection);
+    connRow.hidden = !settings().showConnection;
+    syncPill();
+}
+
+function syncPill() {
+    if (!pill) return;
+    const name = chatOwnerName() || 'SillyTavern';
+    pill.querySelector('.ctb-pill-name').textContent = name;
+    pill.querySelector('.ctb-pill-state').textContent = generating ? 'กำลังเขียน…' : '';
+    pill.title = `${currentChatId() ?? name} · แตะเพื่อขยาย`;
+}
+
+// ---------------------------------------------------------------- connection profiles
+
+function toggleConnection() {
+    const s = settings();
+    s.showConnection = !s.showConnection;
+    save();
+    syncButtons();
+    if (s.showConnection) syncConnection();
+    measure();
+}
+
+function syncConnection() {
+    if (!connSelect) return;
+    const src = $id('connection_profiles');
+    const cm = ctx().extensionSettings.connectionManager;
+    if (src) {
+        if (document.activeElement !== connSelect && connSelect.innerHTML !== src.innerHTML) connSelect.innerHTML = src.innerHTML;
+        connSelect.value = src.value;
+    } else {
+        const profiles = cm?.profiles ?? [];
+        const frag = document.createDocumentFragment();
+        frag.append(new Option('<None>', ''));
+        for (const p of profiles) frag.append(new Option(p.name, p.id));
+        if (document.activeElement !== connSelect) connSelect.replaceChildren(frag);
+        connSelect.value = cm?.selectedProfile ?? '';
+    }
+    const p = cm?.profiles?.find(x => x.id === (src?.value ?? cm?.selectedProfile));
+    const status = p ? [p.api, p.model].filter(Boolean).join(' – ') : '';
+    connStatus.textContent = status;
+    connStatus.title = status;
+    connRow.classList.toggle('ctb-no-status', !status);
+}
+
+async function switchProfile(id) {
+    const src = $id('connection_profiles');
+    if (src) {
+        src.value = id;
+        src.dispatchEvent(new Event('change', { bubbles: true }));
+        return;
+    }
+    const p = ctx().extensionSettings.connectionManager?.profiles?.find(x => x.id === id);
+    await ctx().executeSlashCommandsWithOptions?.(`/profile ${p ? p.name : '<None>'}`, { showOutput: false });
+}
+
+// ---------------------------------------------------------------- panels (Quick Reply, search)
+
+let openPanel = null;   // 'qr' | 'search' | null
+let openedAt = 0;
+
+function togglePanel(name) {
+    if (openPanel === name) closePanels();
+    else showPanel(name);
+}
+
+function showPanel(name) {
+    closePanels();
+    const el = name === 'qr' ? qrPanel : searchPanel;
+    if (!el) return;
+    openPanel = name;
+    openedAt = Date.now();
+    diag(`open ${name}`);
+    setAutoHidden(false);
+    el.hidden = false;          // show first, then fill: an error must not leave it hidden
+    (name === 'qr' ? btn.qr : btn.search).classList.add('ctb-on');
+    positionPanel();
+    try {
+        if (name === 'qr') { absorb(); syncQr(); } else {
+            syncScopeButtons();
+            searchInput.focus({ preventScroll: true }); // inside the tap, so iOS opens the keyboard
+            runSearch();
+        }
+    } catch (err) {
+        console.error(LOG, name, err);
+        diag(`ERROR panel ${name}: ${err?.stack || err}`);
+        toast.err(`เปิดแผงไม่สำเร็จ: ${esc(err?.message || err)}`);
+    }
+}
+
+function closePanels() {
+    if (!openPanel) return;
+    diag(`close ${openPanel} ${Date.now() - openedAt}ms after open`);
+    openPanel = null;
+    if (qrPanel) qrPanel.hidden = true;
+    if (searchPanel) searchPanel.hidden = true;
+    btn.qr?.classList.remove('ctb-on');
+    btn.search?.classList.remove('ctb-on');
+    if (document.activeElement === searchInput) searchInput.blur();
+}
+
+function positionPanel() {
+    const el = openPanel === 'qr' ? qrPanel : openPanel === 'search' ? searchPanel : null;
+    if (!el || !shell) return;
+    const r = shell.getBoundingClientRect();
+    const vw = document.documentElement.clientWidth || innerWidth;
+    let width = Math.min(r.width, vw - 16);
+    if (settings().mode === 'full') width = Math.min(vw - 16, Math.max(320, parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ctb-sheld-width')) || r.width));
+    if (settings().mode === 'island') width = Math.min(vw - 16, Math.max(r.width, 360));
+    width = Math.max(240, width);
+    let left = settings().mode === 'legacy' ? r.left : r.left + r.width / 2 - width / 2;
+    left = Math.max(8, Math.min(left, vw - width - 8));
+    const top = Math.round(r.bottom + 4);
+    el.style.left = `${Math.round(left)}px`;
+    el.style.width = `${Math.round(width)}px`;
+    el.style.top = `${top}px`;
+    el.style.setProperty('--ctb-pop-top', `${top}px`);
+}
+
+function onDocClick(e) {
+    if (!shell) return;
+    const t = e.target;
+    if (!(t instanceof Node)) return;
+    const inside = shell.contains(t) || qrPanel?.contains(t) || searchPanel?.contains(t);
+    if (inside) return;
+    if (openPanel && Date.now() - openedAt > 300) closePanels();
+    const s = settings();
+    if (s.mode === 'island' && s.islandCompact && islandOpen && !openPanel) {
+        // Taps on SillyTavern's own popups (Chat Manager, new chat confirm) don't collapse it.
+        if (t.closest?.('dialog, .popup, #shadow_select_chat_popup, .ctx-blocker, .ctx-menu')) return;
+        setIslandOpen(false);
+    }
+}
+
+function onKey(e) {
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'k' && built && hasChat()) {
+        e.preventDefault();
+        if (settings().mode === 'island') setIslandOpen(true);
+        showPanel('search');
+        return;
+    }
+    if (e.key !== 'Escape') return;
+    // Escape takes away one layer at a time: search text, then the panel, then the open island.
+    if (openPanel === 'search' && searchInput.value) {
+        e.preventDefault(); e.stopPropagation();
+        searchInput.value = ''; runSearch();
+        return;
+    }
+    if (openPanel) { e.preventDefault(); e.stopPropagation(); closePanels(); return; }
+    const s = settings();
+    if (s.mode === 'island' && s.islandCompact && islandOpen && shell?.contains(document.activeElement)) {
+        e.preventDefault(); setIslandOpen(false);
+    }
+}
+
+// ---------------------------------------------------------------- Quick Reply
+
+const moved = new Map(); // element -> { parent, next } so it can go back where it came from
+
+function qrSelectors() {
+    const s = settings();
+    const list = [];
+    if (s.qrMove) list.push('#qr--bar');
+    for (const part of String(s.qrExtra || '').split(',')) if (part.trim()) list.push(part.trim());
+    return list;
+}
+
+function absorb() {
+    if (!qrBody || conflict) return;
+    for (const el of [...moved.keys()]) if (!el.isConnected) moved.delete(el); // Quick Reply threw it away
+    const wanted = new Set();
+    for (const sel of qrSelectors()) {
+        let found;
+        try { found = document.querySelectorAll(sel); } catch { diag(`bad selector ${sel}`); continue; }
+        for (const el of found) {
+            if (shell?.contains(el) || qrPanel.contains(el) || el.contains(qrPanel)) { if (qrBody.contains(el)) wanted.add(el); continue; }
+            if (!moved.has(el)) moved.set(el, { parent: el.parentElement, next: el.nextSibling });
+            el.classList.add('ctb-absorbed');
+            qrBody.append(el);
+            wanted.add(el);
+        }
+    }
+    // Things no longer wanted (setting turned off) go back.
+    for (const el of [...moved.keys()]) if (!wanted.has(el) && el.isConnected && qrBody.contains(el)) release(el);
+    syncQr();
+}
+
+function release(el) {
+    const from = moved.get(el);
+    moved.delete(el);
+    el.classList.remove('ctb-absorbed');
+    if (el.id === 'qr--bar') {
+        const form = $id('send_form');
+        if (form) { form.prepend(el); return; }
+    }
+    if (from?.parent?.isConnected) from.parent.insertBefore(el, from.next?.parentElement === from.parent ? from.next : null);
+    else el.remove();
+}
+
+function releaseAbsorbed() {
+    for (const el of [...moved.keys()]) if (el.isConnected) release(el); else moved.delete(el);
+}
+
+function qrCount() {
+    if (!qrBody) return 0;
+    const all = new Set(qrBody.querySelectorAll('.qr--button, button, .menu_button, [role="button"]'));
+    // count the outermost buttons only
+    let n = 0;
+    for (const el of all) {
+        const off = el.closest('.qr--hidden, [hidden]');
+        if (off && qrBody.contains(off)) continue;
+        let p = el.parentElement, nested = false;
+        while (p && p !== qrBody) { if (all.has(p)) { nested = true; break; } p = p.parentElement; }
+        if (!nested) n++;
+    }
+    return n;
+}
+
+function syncQr() {
+    if (!btn.qr) return;
+    const n = qrCount();
+    const any = qrSelectors().length > 0;
+    btn.qr.hidden = !any;
+    btn.qr.querySelector('.ctb-badge').textContent = n > 0 ? String(n > 99 ? '99+' : n) : '';
+    btn.qr.title = n > 0 ? `Quick Reply (${n} ปุ่ม)` : 'Quick Reply';
+    qrPanel?.classList.toggle('ctb-empty', n === 0);
+}
+
+function onQrClick(e) {
+    const b = e.target.closest?.('.qr--button, button, .menu_button, [role="button"]');
+    if (!b || settings().qrKeepOpen) return;
+    // A button that opens Quick Reply's own menu keeps the panel; everything else closes it.
+    setTimeout(() => { if (!document.querySelector('.ctx-blocker, .qr--ctxMenu, .ctx-menu')) closePanels(); }, 150);
+}
+
+// ---------------------------------------------------------------- search
+
+let searchScope = 'chat';
+let searchTimer = 0;
+let searchSeq = 0;
+
+function syncScopeButtons() {
+    searchPanel?.querySelectorAll('[data-scope]').forEach(b => {
+        const on = b.dataset.scope === searchScope;
+        b.classList.toggle('ctb-on', on);
+        b.setAttribute('aria-selected', String(on));
+    });
+    if (searchInput) searchInput.placeholder = searchScope === 'chat' ? 'ค้นข้อความในแชทนี้…' : 'ค้นชื่อและเนื้อหาทุกแชท…';
+}
+
+function runSearchSoon() {
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(runSearch, searchScope === 'all' ? 300 : 120);
+}
+
+function snippet(text, q) {
+    const t = String(text ?? '').replace(/\s+/g, ' ').trim();
+    const i = t.toLowerCase().indexOf(q.toLowerCase());
+    if (i < 0) return esc(t.slice(0, 120));
+    const start = Math.max(0, i - 40);
+    const before = (start > 0 ? '…' : '') + t.slice(start, i);
+    const hit = t.slice(i, i + q.length);
+    const after = t.slice(i + q.length, i + q.length + 80);
+    return `${esc(before)}<mark>${esc(hit)}</mark>${esc(after)}${i + q.length + 80 < t.length ? '…' : ''}`;
+}
+
+async function runSearch() {
+    if (!searchResults) return;
+    const seq = ++searchSeq;
+    const q = searchInput.value.trim();
+    const show = html => { if (seq === searchSeq) searchResults.innerHTML = html; };
+    if (!hasChat()) return show('<div class="ctb-pop-empty">ยังไม่ได้เปิดแชท</div>');
+    if (!q) {
+        return show(searchScope === 'chat'
+            ? '<div class="ctb-pop-empty">พิมพ์คำที่จำได้ แล้วแตะผลลัพธ์เพื่อเลื่อนไปที่ข้อความนั้น</div>'
+            : `<div class="ctb-pop-empty">ค้นชื่อแชทและเนื้อหาในทุกแชทของ ${esc(chatOwnerName())}</div>`);
+    }
+    if (searchScope === 'chat') {
+        const chat = ctx().chat ?? [];
+        const ql = q.toLowerCase();
+        const hits = [];
+        for (let i = chat.length - 1; i >= 0 && hits.length < 60; i--) {
+            const m = chat[i];
+            if (m?.mes && String(m.mes).toLowerCase().includes(ql)) hits.push(i);
+        }
+        if (!hits.length) return show(`<div class="ctb-pop-empty">ไม่พบ “${esc(q)}” ในแชทนี้</div>`);
+        return show(hits.map(i => {
+            const m = chat[i];
+            return `<div class="ctb-result" role="button" tabindex="0" data-mes="${i}">
+                <div class="ctb-result-head"><b>${esc(m.name ?? '')}</b><span>#${i}</span></div>
+                <div class="ctb-result-text">${snippet(m.mes, q)}</div></div>`;
+        }).join(''));
+    }
+    show('<div class="ctb-pop-empty">กำลังค้น…</div>');
+    let rows = [];
+    try {
+        rows = await searchAllChats(q);
+    } catch (err) {
+        diag(`search api failed: ${err?.message}`);
+        // Fall back to names only.
+        if (!chatsCache.length) await refreshChats();
+        rows = chatsCache.filter(c => c.id.toLowerCase().includes(q.toLowerCase())).map(c => ({ id: c.id, last: c.last, preview: '' }));
+    }
+    if (!rows.length) return show(`<div class="ctb-pop-empty">ไม่พบ “${esc(q)}”</div>`);
+    const cur = currentChatId();
+    show(rows.slice(0, 60).map(r => `
+        <div class="ctb-result${r.id === cur ? ' ctb-current' : ''}" role="button" tabindex="0" data-chat="${esc(r.id)}">
+            <div class="ctb-result-head"><b>${esc(r.id)}</b><span>${esc(r.last ?? '')}</span></div>
+            ${r.preview ? `<div class="ctb-result-text">${snippet(r.preview, q)}</div>` : ''}
+        </div>`).join(''));
+}
+
+async function searchAllChats(q) {
+    const c = ctx();
+    const body = { query: q };
+    if (c.groupId) body.group_id = c.groupId;
+    else body.avatar_url = c.characters?.[c.characterId]?.avatar;
+    const res = await fetch('/api/chats/search', { method: 'POST', headers: c.getRequestHeaders(), body: JSON.stringify(body) });
+    if (!res.ok) throw new Error(`search ${res.status}`);
+    const data = await res.json();
+    return (Array.isArray(data) ? data : []).map(x => ({
+        id: stripExt(x.file_name),
+        last: x.last_mes,
+        time: toTime(x.last_mes),
+        preview: x.preview_message ?? x.mes ?? '',
+    })).filter(x => x.id).sort((a, b) => b.time - a.time);
+}
+
+async function onResultClick(e) {
+    const r = e.target.closest('.ctb-result');
+    if (!r) return;
+    if (r.dataset.mes !== undefined) {
+        closePanels();
+        await jumpToMessage(Number(r.dataset.mes));
+    } else if (r.dataset.chat) {
+        closePanels();
+        if (settings().mode === 'island') setIslandOpen(false);
+        await openChat(r.dataset.chat);
+    }
+}
+
+async function jumpToMessage(id) {
+    const find = () => document.querySelector(`#chat .mes[mesid="${id}"]`);
+    let el = find();
+    if (!el && ctx().SlashCommandParser?.commands?.['chat-jump']) {
+        await ctx().executeSlashCommandsWithOptions(`/chat-jump ${id}`, { showOutput: false });
+        el = find();
+    }
+    if (!el) { toast.info('ข้อความนี้ยังไม่ได้แสดงบนจอ · เลื่อนขึ้นไปโหลดข้อความเก่าก่อนแล้วค้นอีกครั้ง'); return; }
+    const reduce = document.body.classList.contains('reduced-motion') || matchMedia('(prefers-reduced-motion: reduce)').matches;
+    el.scrollIntoView({ block: 'center', behavior: reduce ? 'auto' : 'smooth' });
+    el.classList.add('ctb-flash');
+    setTimeout(() => el.classList.remove('ctb-flash'), 1600);
+}
+
+// ---------------------------------------------------------------- refresh
+
+function refreshAll() {
+    if (!built) return;
+    place();
+    syncButtons();
+    syncConnection();
+    refreshChats();
+    absorb();
+    generating = readGenerating();
+    syncStopButton();
+    measure();
+}
+
+// ---------------------------------------------------------------- the old Top Info Bar
+
+function originalTopBarPresent() {
+    if (document.querySelector('#extensionTopBarToggleSidebar, #extensionSideBar, #extensionTopBarRenameChat, #extensionTopBarDeleteChat')) return true;
+    return [...document.querySelectorAll('script[src], link[href]')]
+        .some(el => /Extension-TopInfoBar|top-?info-?bar/i.test(el.getAttribute('src') || el.getAttribute('href') || ''));
+}
+
+let conflictToast = false;
+function checkConflict() {
+    const found = originalTopBarPresent();
+    if (found === conflict && (found || built)) return;
+    conflict = found;
+    if (found) {
+        diag('Top Info Bar detected');
+        teardown();
+        if (!conflictToast) {
+            conflictToast = true;
+            globalThis.toastr?.error(
+                'ปิด Top Info Bar ตัวเดิมก่อน: Extensions → Manage extensions → ปิด Top Info Bar แล้วรีโหลดหน้า · ระหว่างนี้ Chat Top Bar จะไม่แสดง',
+                'Chat Top Bar ใช้คู่กับ Top Info Bar ไม่ได้',
+                { timeOut: 0, extendedTimeOut: 0, closeButton: true },
+            );
+        }
+    } else {
+        build();
+    }
+    renderSettingsState();
+}
+
+// ---------------------------------------------------------------- settings UI
+
+function renderSettings() {
+    const host = $id('extensions_settings2') ?? $id('extensions_settings');
+    if (!host || $id('ctb_settings')) return;
+    const div = document.createElement('div');
+    div.id = 'ctb_settings';
+    div.className = 'ctb-settings';
+    div.innerHTML = `
+    <div class="inline-drawer">
+        <div class="inline-drawer-toggle inline-drawer-header">
+            <b>Chat Top Bar <span class="ctb-version">v${VERSION}</span></b>
+            <div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>
+        </div>
+        <div class="inline-drawer-content">
+            <div id="ctb_conflict" class="ctb-conflict" hidden>
+                <b><i class="fa-solid fa-triangle-exclamation"></i> Top Info Bar ตัวเดิมยังเปิดอยู่</b>
+                <span>สองตัวใช้ชื่อปุ่มชุดเดียวกัน เปิดพร้อมกันแล้วพังทั้งคู่ Chat Top Bar จึงหยุดไว้ก่อน ไปที่ Extensions → Manage extensions → ปิด <b>Top Info Bar</b> แล้วรีโหลดหน้า</span>
+            </div>
+
+            <div class="ctb-set-title">หน้าตา</div>
+            <div class="ctb-row"><span>รูปแบบ</span>
+                <select id="ctb_mode">
+                    <option value="legacy">Legacy</option>
+                    <option value="full">เต็มจอ</option>
+                    <option value="island">Island</option>
+                </select>
+            </div>
+            <small class="ctb-hint">Legacy: เหมือนแถบเดิม มุมบนโค้ง · เต็มจอ: ต่อจากแถบด้านบนเต็มความกว้าง · Island: ลอยเป็นเม็ดกลางจอ บอกชื่อและสถานะตอนกำลังเขียน แตะเพื่อขยาย</small>
+            <div class="ctb-row"><span>ความทึบพื้นหลัง</span><input type="range" id="ctb_opacity" min="0" max="100" step="5"><output id="ctb_opacity_val"></output></div>
+            <label class="checkbox_label"><input type="checkbox" id="ctb_blur_theme"> เบลอตามค่าของธีม</label>
+            <div class="ctb-row" id="ctb_blur_row"><span>เบลอ</span><input type="range" id="ctb_blur" min="0" max="30" step="1"><output id="ctb_blur_val"></output></div>
+            <label class="checkbox_label"><input type="checkbox" id="ctb_blur_narrow"> เบลอบนจอแคบด้วย</label>
+            <small class="ctb-hint">เบลอทับแชทที่กำลังเลื่อนทำให้มือถือหลายรุ่นหน่วง จึงปิดเบลอบนจอกว้างไม่ถึง 600px ไว้ก่อน</small>
+            <div class="ctb-row" id="ctb_offset_row"><span>ระยะจากแถบด้านบน</span><input type="range" id="ctb_offset" min="-40" max="80" step="2"><output id="ctb_offset_val"></output></div>
+            <small class="ctb-hint" id="ctb_offset_hint">ใช้กับเต็มจอและ Island เผื่อธีมที่มีลายห้อยใต้แถบด้านบน</small>
+            <label class="checkbox_label" id="ctb_island_row"><input type="checkbox" id="ctb_island_compact"> Island หดเป็นเม็ดเล็ก แตะเพื่อขยาย</label>
+            <label class="checkbox_label" id="ctb_autohide_row"><input type="checkbox" id="ctb_autohide"> ซ่อนแถบตอนเลื่อนลง เลื่อนขึ้นแล้วกลับมา</label>
+            <label class="checkbox_label"><input type="checkbox" id="ctb_stop"> แสดงปุ่มหยุดตอนกำลังเขียน</label>
+
+            <div class="ctb-set-title">Quick Reply</div>
+            <label class="checkbox_label"><input type="checkbox" id="ctb_qr_move"> ย้ายปุ่ม Quick Reply ขึ้นมาไว้ในปุ่มสายฟ้าบนแถบ</label>
+            <label class="checkbox_label"><input type="checkbox" id="ctb_qr_keep"> กดปุ่มแล้วเปิดแผงค้างไว้</label>
+            <div class="ctb-row"><span>ย้ายส่วนอื่นด้วย</span><input type="text" id="ctb_qr_extra" class="text_pole" placeholder="#my-buttons, .bot-bar"></div>
+            <small class="ctb-hint">CSS selector คั่นด้วยจุลภาค สำหรับปุ่มของ extension หรือสคริปต์บอทที่ขึ้นเหนือช่องพิมพ์ ปุ่มสคริปต์ที่วางอยู่ในแถบ Quick Reply ย้ายตามมาเองอยู่แล้ว ไม่รู้ว่าต้องใส่อะไร กด ตรวจปัญหา แล้วดูหัวข้อ send form</small>
+
+            <div class="ctb-set-title">ช่วยเหลือ</div>
+            <div class="ctb-buttons">
+                <div id="ctb_diag" class="menu_button"><i class="fa-solid fa-stethoscope"></i> ตรวจปัญหา</div>
+                <div id="ctb_reload" class="menu_button"><i class="fa-solid fa-rotate"></i> โหลดเวอร์ชันล่าสุด</div>
+            </div>
+            <div id="ctb_diag_box" hidden>
+                <textarea id="ctb_diag_text" class="text_pole" rows="10" readonly></textarea>
+                <div id="ctb_diag_copy" class="menu_button"><i class="fa-solid fa-copy"></i> คัดลอกรายงาน</div>
+            </div>
+            <small class="ctb-hint">ค้นหา: Ctrl+K (Cmd+K บน Mac) · Esc ปิดแผง</small>
+        </div>
+    </div>`;
+    host.append(div);
+
+    const s = settings();
+    const q = id => div.querySelector(`#${id}`);
+    const bindCheck = (id, key, after) => {
+        const el = q(id);
+        el.checked = !!s[key];
+        el.addEventListener('change', () => { s[key] = el.checked; save(); after?.(); renderSettingsState(); });
+    };
+    const bindRange = (id, key, fmt, after) => {
+        const el = q(id), out = q(`${id}_val`);
+        el.value = s[key];
+        out.textContent = fmt(s[key]);
+        el.addEventListener('input', () => { s[key] = Number(el.value); out.textContent = fmt(s[key]); save(); after?.(); });
+    };
+
+    q('ctb_mode').value = s.mode;
+    q('ctb_mode').addEventListener('change', e => {
+        s.mode = e.target.value;
+        save();
+        closePanels();
+        setAutoHidden(false);
+        islandOpen = false;
+        place();
+        applyLook();
+        renderSettingsState();
+    });
+    bindRange('ctb_opacity', 'opacity', v => `${v}%`, applyLook);
+    bindCheck('ctb_blur_theme', 'blurTheme', applyLook);
+    bindRange('ctb_blur', 'blur', v => `${v}px`, applyLook);
+    bindCheck('ctb_blur_narrow', 'blurNarrow', applyLook);
+    bindRange('ctb_offset', 'offset', v => `${v}px`, applyLook);
+    bindCheck('ctb_island_compact', 'islandCompact', () => { islandOpen = false; applyLook(); });
+    bindCheck('ctb_autohide', 'autoHide', () => setAutoHidden(false));
+    bindCheck('ctb_stop', 'showStop', syncStopButton);
+    bindCheck('ctb_qr_move', 'qrMove', absorb);
+    bindCheck('ctb_qr_keep', 'qrKeepOpen');
+    const extra = q('ctb_qr_extra');
+    extra.value = s.qrExtra;
+    extra.addEventListener('change', () => { s.qrExtra = extra.value.trim(); save(); absorb(); });
+
+    q('ctb_diag').addEventListener('click', guard('ตรวจปัญหา', async () => {
+        const box = q('ctb_diag_box'), text = q('ctb_diag_text');
+        box.hidden = false;
+        text.value = 'กำลังตรวจ…';
+        text.value = await diagnose();
+    }));
+    q('ctb_diag_copy').addEventListener('click', async () => {
+        const text = q('ctb_diag_text');
+        try { await navigator.clipboard.writeText(text.value); toast.ok('คัดลอกรายงานแล้ว'); } catch {
+            text.focus(); text.select(); toast.info('เลือกข้อความไว้ให้แล้ว กดคัดลอกเอง');
+        }
+    });
+    q('ctb_reload').addEventListener('click', reloadWithFreshFiles);
+    renderSettingsState();
+}
+
+function renderSettingsState() {
+    const root = $id('ctb_settings');
+    if (!root) return;
+    const s = settings();
+    root.querySelector('#ctb_conflict').hidden = !conflict;
+    root.querySelector('#ctb_blur_row').hidden = !!s.blurTheme;
+    const overlay = s.mode !== 'legacy';
+    root.querySelector('#ctb_offset_row').hidden = !overlay;
+    root.querySelector('#ctb_offset_hint').hidden = !overlay;
+    root.querySelector('#ctb_autohide_row').hidden = !overlay;
+    root.querySelector('#ctb_island_row').hidden = s.mode !== 'island';
+}
+
+// ---------------------------------------------------------------- diagnostics
+
+function elName(el) {
+    if (!el) return 'null';
+    const cls = typeof el.className === 'string' && el.className.trim() ? '.' + el.className.trim().split(/\s+/).slice(0, 3).join('.') : '';
+    return `${el.tagName?.toLowerCase()}${el.id ? '#' + el.id : ''}${cls}`;
+}
+const rectOf = el => { if (!el) return '-'; const r = el.getBoundingClientRect(); return `${Math.round(r.left)},${Math.round(r.top)} ${Math.round(r.width)}x${Math.round(r.height)}`; };
+
+function fixedBreakers(el) {
+    const out = [];
+    for (let n = el?.parentElement; n; n = n.parentElement) {
+        const cs = getComputedStyle(n);
+        const bad = ['transform', 'perspective', 'filter', 'backdropFilter', 'contain', 'willChange']
+            .filter(k => cs[k] && !['none', 'normal', 'auto', ''].includes(cs[k]))
+            .map(k => `${k}:${cs[k]}`);
+        if (bad.length) out.push(`${elName(n)} {${bad.join('; ')}}`);
+    }
+    return out;
+}
+
+async function remoteVersion() {
+    try {
+        const r = await fetch(new URL('manifest.json', BASE_URL), { cache: 'no-store' });
+        return (await r.json()).version;
+    } catch { return null; }
+}
+
+async function diagnose() {
+    const lines = [];
+    const add = (k, v) => lines.push(`${k}: ${v}`);
+    add('version', `v${VERSION} (server ${await remoteVersion() ?? '?'})`);
+    add('host', globalThis.__TAURI__ || globalThis.__TAURI_INTERNALS__ ? 'TauriTavern' : 'browser');
+    add('ua', navigator.userAgent);
+    const vv = window.visualViewport;
+    add('viewport', `${innerWidth}x${innerHeight} · vv ${vv ? `${Math.round(vv.width)}x${Math.round(vv.height)} scale ${vv.scale}` : '-'} · dpr ${devicePixelRatio}`);
+    add('settings', JSON.stringify(settings()));
+    add('Top Info Bar', conflict ? 'ENABLED (bar not built)' : 'not found');
+    add('built', `${built} · parent ${elName(shell?.parentElement)} · mode ${settings().mode} · island open ${islandOpen} · hidden ${autoHidden}`);
+    add('shell rect', rectOf(shell));
+    add('top bar rect', `#top-bar ${rectOf($id('top-bar'))} · #top-settings-holder ${rectOf($id('top-settings-holder'))}`);
+    add('sheld rect', rectOf($id('sheld')));
+    const cs = getComputedStyle(document.documentElement);
+    add('vars', ['--ctb-top', '--ctb-h', '--ctb-offset', '--ctb-sheld-width'].map(v => `${v}=${cs.getPropertyValue(v).trim()}`).join(' '));
+    add('chat', `id ${currentChatId() ?? '-'} · ${chatsCache.length} in list · generating ${generating}`);
+    add('imports', `script.js ${Object.keys(ST).length ? 'ok' : 'failed'} · group-chats.js ${Object.keys(GROUPS).length ? 'ok' : 'failed'}`);
+    add('ST buttons', ['option_select_chat', 'option_start_new_chat', 'option_close_chat', 'mes_stop', 'connection_profiles'].map(id => `${id}:${$id(id) ? 'ok' : 'missing'}`).join(' '));
+    add('send form', [...($id('send_form')?.children ?? [])].map(elName).join(' | ') || '-');
+    add('moved into panel', [...moved.keys()].map(elName).join(' | ') || '-');
+    add('quick reply buttons', qrCount());
+    add('docked by others', [...(bar?.children ?? [])].filter(el => !Object.values(btn).includes(el) && el !== chatSelect).map(elName).join(' | ') || '-');
+    const br = fixedBreakers(shell);
+    add('fixed breakers', br.length ? br.join(' | ') : 'none');
+    // open the search panel briefly and measure it
+    if (built && hasChat()) {
+        showPanel('search');
+        await new Promise(r => setTimeout(r, 400));
+        const p = getComputedStyle(searchPanel);
+        add('search panel', `${rectOf(searchPanel)} display:${p.display} z:${p.zIndex} · at center ${elName(document.elementFromPoint(searchPanel.getBoundingClientRect().left + 20, searchPanel.getBoundingClientRect().top + 20))}`);
+        closePanels();
+    }
+    add('log', '');
+    lines.push(...diagLog.map(x => '  ' + x));
+    return lines.join('\n');
+}
+
+async function reloadWithFreshFiles() {
+    try {
+        // cache: 'reload' fetches from the server and overwrites the browser's cached copy,
+        // so the page reload below picks up the new files.
+        await Promise.all(FILES.map(f => fetch(new URL(f, BASE_URL), { cache: 'reload' }).catch(() => null)));
+    } finally {
+        location.reload();
+    }
+}
+
+async function checkVersion() {
+    const remote = await remoteVersion();
+    if (!remote || remote === VERSION) return;
+    globalThis.toastr?.info(`ติดตั้ง v${esc(remote)} ไว้แล้ว แต่หน้านี้ยังรัน v${VERSION} อยู่<br>แตะที่นี่เพื่อโหลดเวอร์ชันใหม่`, 'Chat Top Bar', {
+        timeOut: 0, extendedTimeOut: 0, closeButton: true, escapeHtml: false,
+        onclick: () => reloadWithFreshFiles(),
+    });
+}
+
+function registerCommands() {
+    const { SlashCommandParser, SlashCommand } = ctx();
+    if (!SlashCommandParser?.addCommandObject || !SlashCommand?.fromProps) return;
+    SlashCommandParser.addCommandObject(SlashCommand.fromProps({
+        name: 'ctb-debug',
+        callback: async () => diagnose(),
+        helpString: 'รายงานสถานะของ Chat Top Bar (ใช้ตอนแถบไม่ขึ้นหรือตำแหน่งเพี้ยน)',
+    }));
+}
+
+// ---------------------------------------------------------------- init
+
+function watch() {
+    const c = ctx();
+    const E = c.eventTypes ?? c.event_types ?? {};
+    const on = (name, fn) => { if (E[name]) c.eventSource.on(E[name], fn); };
+    const quiet = () => { ignoreScrollUntil = Date.now() + 1000; };
+
+    on('CHAT_CHANGED', () => {
+        quiet();
+        setAutoHidden(false);
+        checkConflict();
+        closePanels();
+        if (settings().mode === 'island') setIslandOpen(false);
+        refreshAll();
+        bindChatScroll();
+    });
+    for (const n of ['CHAT_CREATED', 'CHAT_DELETED', 'GROUP_CHAT_CREATED', 'GROUP_CHAT_DELETED', 'CHARACTER_RENAMED', 'CHAT_RENAMED', 'CHARACTER_DELETED']) {
+        on(n, () => setTimeout(() => { syncButtons(); refreshChats(); }, 100));
+    }
+    for (const n of ['MESSAGE_SENT', 'MESSAGE_RECEIVED', 'MESSAGE_SWIPED', 'MORE_MESSAGES_LOADED']) on(n, quiet);
+    for (const n of ['CONNECTION_PROFILE_LOADED', 'SETTINGS_UPDATED', 'MAIN_API_CHANGED', 'CHATCOMPLETION_MODEL_CHANGED']) on(n, () => setTimeout(syncConnection, 50));
+    on('APP_READY', () => { checkConflict(); refreshAll(); bindChatScroll(); renameChatHistory(); });
+
+    // Generation state: SillyTavern shows #mes_stop while a reply is being written.
+    const stop = $id('mes_stop');
+    if (stop) {
+        new MutationObserver(() => {
+            const g = readGenerating();
+            if (g === generating) return;
+            generating = g;
+            if (g) setAutoHidden(false);
+            syncStopButton();
+        }).observe(stop, { attributes: true, attributeFilter: ['style', 'class'] });
+    }
+
+    // Quick Reply rebuilds its bar inside the send form whenever its settings change.
+    const form = $id('form_sheld') ?? $id('send_form');
+    if (form) new MutationObserver(() => { if (qrSelectors().length && built) absorbSoon(); }).observe(form, { childList: true, subtree: true });
+    setInterval(() => { if (built && qrSelectors().length) absorb(); }, 3000);
+
+    // Chat Manager: when it closes, chats may have been renamed or deleted.
+    const pop = $id('shadow_select_chat_popup');
+    if (pop) {
+        let wasOpen = false;
+        new MutationObserver(() => {
+            const open = getComputedStyle(pop).display !== 'none';
+            if (wasOpen && !open) refreshChats();
+            if (open) renameChatHistory();
+            wasOpen = open;
+        }).observe(pop, { attributes: true, attributeFilter: ['style', 'class'] });
+    }
+
+    const src = $id('connection_profiles');
+    if (src) {
+        src.addEventListener('change', () => setTimeout(syncConnection, 0));
+        new MutationObserver(() => syncConnection()).observe(src, { childList: true, subtree: true, characterData: true });
+    }
+
+    document.addEventListener('click', onDocClick, true);
+    document.addEventListener('keydown', onKey, true);
+    window.addEventListener('resize', () => { applyLook(); measure(); });
+    matchMedia(NARROW).addEventListener?.('change', applyLook);
+    const ro = new ResizeObserver(() => measure());
+    for (const id of ['top-bar', 'top-settings-holder', 'sheld']) { const el = $id(id); if (el) ro.observe(el); }
+    document.addEventListener('ctb:ready', () => { if (shell) ro.observe(shell); });
+    if (shell) ro.observe(shell);
+
+    // The old bar may load after us: keep looking for a minute.
+    const obs = new MutationObserver(() => { if (!conflict && originalTopBarPresent()) checkConflict(); });
+    obs.observe(document.body, { childList: true });
+    setTimeout(() => obs.disconnect(), 60000);
+}
+
+let absorbTimer = 0;
+function absorbSoon() {
+    clearTimeout(absorbTimer);
+    absorbTimer = setTimeout(absorb, 50);
+}
+
+async function init() {
+    if (globalThis.ChatTopBar) return; // loaded twice
+    globalThis.ChatTopBar = { version: VERSION, diagnose };
+    try { installThemePalette({ prefix: 'ctb' }); } catch (err) { console.warn(LOG, 'theme palette', err); }
+    settings();
+    await loadModules();
+    renderSettings();
+    watch();
+    registerCommands();
+    checkConflict();
+    bindChatScroll();
+    renameChatHistory();
+    setTimeout(checkConflict, 3000); // extensions loaded after us
+    checkVersion();
+}
+
+jQuery(() => { init().catch(err => { console.error(LOG, err); diag(`ERROR init: ${err?.stack || err}`); toast.err(`เริ่มทำงานไม่สำเร็จ: ${esc(err?.message || err)}`); }); });
