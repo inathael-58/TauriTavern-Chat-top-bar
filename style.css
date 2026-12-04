@@ -14,6 +14,15 @@
     --ctb-r-ctl: 6px;
     --ctb-ease: cubic-bezier(0.23, 1, 0.32, 1);
     --ctb-gap-top: calc(var(--ctb-top, 0px) + var(--ctb-offset, 0px));
+    /* the settings' bar size and icon size, as factors (1 = as designed) */
+    --ctb-size: 1;
+    --ctb-icon: 1;
+    /* the theme's own bar colors, kept here before the settings swap in readable panel colors,
+       so the preview in the settings draws like the real bar */
+    --ctb-t-tint: var(--SmartThemeBlurTintColor);
+    --ctb-t-body: var(--SmartThemeBodyColor);
+    --ctb-t-border: var(--SmartThemeBorderColor);
+    --ctb-t-quote: var(--SmartThemeQuoteColor);
 }
 
 .ctb-shell [hidden],
@@ -24,14 +33,15 @@
 
 /* ------------------------------------------------------------ the button row */
 
-#extensionTopBar {
+#extensionTopBar,
+.ctb-preview-bar {
     display: flex;
     align-items: center;
-    gap: 2px;
+    gap: calc(2px * var(--ctb-size));
     width: 100%;
     box-sizing: border-box;
-    padding: 3px 6px;
-    min-height: 40px;
+    padding: calc(3px * var(--ctb-size)) calc(6px * var(--ctb-size));
+    min-height: calc(40px * var(--ctb-size));
     color: var(--SmartThemeBodyColor);
 }
 
@@ -45,8 +55,9 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    min-width: 32px;
-    height: 32px;
+    /* grows with the bar, and never gets smaller than a big icon */
+    min-width: max(calc(32px * var(--ctb-size)), 1.5em);
+    height: max(calc(32px * var(--ctb-size)), 1.5em);
     box-sizing: border-box;
     cursor: pointer;
     opacity: 0.75;
@@ -54,6 +65,17 @@
     position: relative;
     transition: opacity var(--animation-duration, 0.125s) var(--ctb-ease),
                 transform var(--animation-duration, 0.125s) var(--ctb-ease);
+}
+
+/* Only once the size is changed, so at 100% themes made for the old bar keep their own sizes.
+   The ids raise the weight above a theme's "#extensionTopBarNewChat { font-size: … }". */
+html.ctb-icon-sized :is(#extensionTopBar, .ctb-preview-bar) > .ctb-btn {
+    font-size: calc(var(--ctb-icon) * var(--mainFontSize, 15px));
+}
+
+html.ctb-sized #extensionTopBar > #extensionTopBarChatName,
+html.ctb-sized .ctb-preview-name {
+    font-size: calc(var(--ctb-size) * var(--mainFontSize, 15px));
 }
 
 .ctb-btn:hover,
@@ -92,10 +114,10 @@
     position: absolute;
     right: -2px;
     top: 0;
-    min-width: 14px;
+    min-width: calc(14px * var(--ctb-icon));
     padding: 0 3px;
     box-sizing: border-box;
-    font: 600 9px/14px var(--mainFontFamily, sans-serif);
+    font: 600 calc(9px * var(--ctb-icon)) / calc(14px * var(--ctb-icon)) var(--mainFontFamily, sans-serif);
     text-align: center;
     border-radius: var(--ctb-r-pill);
     pointer-events: none;
@@ -241,9 +263,9 @@ body.ctb-overlay #chat {
 .ctb-shell.ctb-collapsed > #ctbPill {
     display: flex;
     align-items: center;
-    gap: 8px;
-    height: 34px;
-    padding: 0 14px;
+    gap: calc(8px * var(--ctb-size));
+    height: calc(34px * var(--ctb-size));
+    padding: 0 calc(14px * var(--ctb-size));
     cursor: pointer;
     color: var(--SmartThemeBodyColor);
     min-width: 0;
@@ -251,6 +273,14 @@ body.ctb-overlay #chat {
 
 #ctbPill:active {
     transform: scale(0.97);
+}
+
+html.ctb-sized :is(#ctbPill, .ctb-preview-island) {
+    font-size: calc(var(--ctb-size) * var(--mainFontSize, 15px));
+}
+
+html.ctb-icon-sized .ctb-pill-stop {
+    font-size: calc(var(--ctb-icon) * 1em);
 }
 
 .ctb-pill-name {
@@ -273,8 +303,8 @@ body.ctb-overlay #chat {
 
 .ctb-pill-dot {
     flex: 0 0 auto;
-    width: 7px;
-    height: 7px;
+    width: calc(7px * var(--ctb-size));
+    height: calc(7px * var(--ctb-size));
     border-radius: var(--ctb-r-pill);
     background: var(--SmartThemeBodyColor);
     opacity: 0.35;
@@ -646,6 +676,117 @@ html body #ctbQrPanel #ctbQrBody .ctb-clone .qr--button {
     color: var(--ctb-p-fg, var(--SmartThemeBodyColor));
 }
 
+/* ------------------------------------------------------------ live preview in the settings */
+
+/* On a phone the settings cover the bar, so the look shows here while the sliders move. It stays
+   on screen while the look settings scroll, until the Quick Reply section. */
+.ctb-settings .ctb-preview {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    margin: 4px 0 8px;
+    padding: 6px 8px 8px;
+    border-radius: var(--ctb-r-card);
+    border: 1px solid var(--SmartThemeBorderColor);
+    background-color: var(--ctb-p-surface2, var(--SmartThemeBlurTintColor));
+    pointer-events: none;
+    user-select: none;
+}
+
+html.ctb-pal .ctb-settings .ctb-preview-stage {
+    --SmartThemeBlurTintColor: var(--ctb-t-tint);
+    --SmartThemeBodyColor: var(--ctb-t-body);
+    --SmartThemeBorderColor: var(--ctb-t-border);
+    --SmartThemeQuoteColor: var(--ctb-t-quote);
+    color: var(--ctb-t-body);
+}
+
+.ctb-preview-label {
+    font-size: 0.8em;
+    opacity: 0.7;
+    margin-bottom: 6px;
+}
+
+.ctb-preview-stage {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+}
+
+/* The bar draws with the theme's own colors, like the real one */
+.ctb-preview-bar {
+    background-color: var(--ctb-bg, var(--SmartThemeBlurTintColor));
+    border: 1px solid var(--SmartThemeBorderColor);
+    overflow: hidden;
+}
+
+.ctb-preview[data-mode="legacy"] .ctb-preview-bar {
+    border-radius: var(--ctb-r-card) var(--ctb-r-card) 0 0;
+}
+
+.ctb-preview[data-mode="full"] .ctb-preview-bar {
+    border-radius: 0;
+    border-inline: 0;
+    border-top: 0;
+}
+
+.ctb-preview[data-mode="island"] .ctb-preview-bar {
+    border-radius: var(--ctb-r-island);
+    padding-inline: calc(8px * var(--ctb-size));
+}
+
+.ctb-preview-bar > .ctb-btn {
+    flex: 0 0 auto;
+    cursor: default;
+}
+
+.ctb-preview-name {
+    flex: 1 1 0;
+    width: 0;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin: 0 2px;
+    padding: calc(3px * var(--ctb-size)) 6px;
+    box-sizing: border-box;
+    border: 1px solid var(--SmartThemeBorderColor);
+    border-radius: var(--ctb-r-ctl);
+}
+
+.ctb-preview-name > span {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.ctb-preview-name > i {
+    flex: 0 0 auto;
+    opacity: 0.6;
+}
+
+.ctb-preview-island {
+    display: none;
+    align-items: center;
+    gap: calc(8px * var(--ctb-size));
+    height: calc(34px * var(--ctb-size));
+    max-width: 100%;
+    padding: 0 calc(14px * var(--ctb-size));
+    box-sizing: border-box;
+    border-radius: var(--ctb-r-pill);
+    border: 1px solid var(--SmartThemeBorderColor);
+    background-color: var(--ctb-bg, var(--SmartThemeBlurTintColor));
+    color: var(--SmartThemeBodyColor);
+}
+
+.ctb-preview.ctb-preview-compact .ctb-preview-island {
+    display: flex;
+}
+
 /* ------------------------------------------------------------ readable panels on every theme */
 
 html.ctb-pal :is(.ctb-pop, .ctb-settings) {
@@ -686,6 +827,11 @@ body.reduced-motion :is(.ctb-shell, .ctb-pop) * {
     }
 }
 
+/* SillyTavern gives buttons width: min-content; with overflow-wrap: anywhere on the panel that is
+   one letter wide and the label stacks into a column. Let a label take its own width (it still
+   wraps between words on a narrow screen). */
 .ctb-settings .menu_button {
     gap: 6px;
+    width: auto;
+    overflow-wrap: normal;
 }
