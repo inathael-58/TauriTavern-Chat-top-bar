@@ -18,7 +18,7 @@
 
 import { installThemePalette } from './theme-palette.js';
 
-const VERSION = '1.0.6';
+const VERSION = '1.1.0';
 const MODULE = 'chatTopBar';
 const LOG = '[Chat Top Bar]';
 const BASE_URL = new URL('.', import.meta.url);
@@ -28,6 +28,8 @@ const NARROW = '(max-width: 600px)';
 const DEFAULTS = Object.freeze({
     mode: 'legacy',         // legacy | full | island
     opacity: 100,           // % of the theme's own UI background alpha
+    barSize: 100,           // % of the bar's height and button size
+    iconSize: 100,          // % of the icon size
     blurTheme: true,        // use the theme's blur strength
     blur: 10,               // px, when blurTheme is off
     blurNarrow: false,      // blur on screens under 600px too (blur over a scrolling chat is slow on phones)
@@ -386,12 +388,37 @@ function setIslandOpen(open) {
     measure();
 }
 
+const clampPct = (v, lo, hi, def) => {
+    const n = Number(v);
+    return Number.isFinite(n) ? Math.max(lo, Math.min(hi, n)) : def;
+};
+const SIZE = { bar: [70, 150], icon: [60, 160] };
+
+function bgFor(s) {
+    const pct = clampPct(s.opacity, 0, 100, 100);
+    return pct >= 100 ? 'var(--SmartThemeBlurTintColor)' : `color-mix(in srgb, var(--SmartThemeBlurTintColor) ${pct}%, transparent)`;
+}
+
+/** Bar and icon size live on <html>, so the bar and the preview in the settings follow them alike.
+ *  At 100% nothing is overridden, so themes made for the old bar look exactly as before. */
+function applySize() {
+    const s = settings();
+    const bar = clampPct(s.barSize, ...SIZE.bar, 100) / 100;
+    const ico = clampPct(s.iconSize, ...SIZE.icon, 100) / 100;
+    const root = document.documentElement;
+    root.style.setProperty('--ctb-size', String(bar));
+    root.style.setProperty('--ctb-icon', String(ico));
+    root.classList.toggle('ctb-sized', bar !== 1);
+    root.classList.toggle('ctb-icon-sized', ico !== 1);
+    syncPreview();
+}
+
 function applyLook() {
+    applySize();
     if (!shell) return;
     const s = settings();
     const st = shell.style;
-    const pct = Math.max(0, Math.min(100, Number(s.opacity) || 0));
-    st.setProperty('--ctb-bg', pct >= 100 ? 'var(--SmartThemeBlurTintColor)' : `color-mix(in srgb, var(--SmartThemeBlurTintColor) ${pct}%, transparent)`);
+    st.setProperty('--ctb-bg', bgFor(s));
     const narrow = matchMedia(NARROW).matches;
     let blur = 'none';
     if (!narrow || s.blurNarrow) blur = s.blurTheme ? 'blur(var(--SmartThemeBlurStrength))' : (Number(s.blur) > 0 ? `blur(${Number(s.blur)}px)` : 'none');
@@ -527,6 +554,7 @@ function syncChatSelect() {
     chatSelect.value = cur ?? '';
     chatSelect.disabled = !hasChat();
     chatSelect.title = cur ? `แชท: ${cur}` : 'เลือกแชท';
+    syncPreview();
 }
 
 // ---------------------------------------------------------------- buttons
@@ -1226,7 +1254,26 @@ function renderSettings() {
                 <span>สองตัวใช้ชื่อปุ่มชุดเดียวกัน เปิดพร้อมกันแล้วพังทั้งคู่ Chat Top Bar จึงหยุดไว้ก่อน ไปที่ Extensions → Manage extensions → ปิด <b>Top Info Bar</b> แล้วรีโหลดหน้า</span>
             </div>
 
+            <div class="ctb-look">
             <div class="ctb-set-title">หน้าตา</div>
+            <div class="ctb-preview" id="ctb_preview" aria-hidden="true">
+                <div class="ctb-preview-label">ตัวอย่าง · เปลี่ยนตามทันที</div>
+                <div class="ctb-preview-stage">
+                    <div class="ctb-preview-island">
+                        <span class="ctb-pill-dot"></span>
+                        <span class="ctb-pill-name"></span>
+                    </div>
+                    <div class="ctb-preview-bar">
+                        <i class="fa-fw fa-solid fa-plug ctb-btn"></i>
+                        <span class="ctb-preview-name"><span></span><i class="fa-solid fa-caret-down"></i></span>
+                        <i class="fa-fw fa-solid fa-magnifying-glass ctb-btn"></i>
+                        <span class="ctb-btn ctb-btn-wrap"><i class="fa-fw fa-solid fa-bolt"></i><span class="ctb-badge">3</span></span>
+                        <i class="fa-fw fa-solid fa-address-book ctb-btn"></i>
+                        <i class="fa-fw fa-solid fa-comments ctb-btn"></i>
+                        <i class="fa-fw fa-solid fa-xmark ctb-btn"></i>
+                    </div>
+                </div>
+            </div>
             <div class="ctb-row"><span>รูปแบบ</span>
                 <select id="ctb_mode">
                     <option value="legacy">Legacy</option>
@@ -1235,6 +1282,10 @@ function renderSettings() {
                 </select>
             </div>
             <small class="ctb-hint">Legacy: เหมือนแถบเดิม มุมบนโค้ง · เต็มจอ: ต่อจากแถบด้านบนเต็มความกว้าง · Island: ลอยเป็นเม็ดกลางจอ บอกชื่อและสถานะตอนกำลังเขียน แตะเพื่อขยาย</small>
+            <div class="ctb-row"><span>ขนาดแถบ</span><input type="range" id="ctb_bar_size" min="70" max="150" step="5"><output id="ctb_bar_size_val"></output></div>
+            <div class="ctb-row"><span>ขนาดไอคอน</span><input type="range" id="ctb_icon_size" min="60" max="160" step="5"><output id="ctb_icon_size_val"></output></div>
+            <div class="ctb-buttons"><div id="ctb_size_reset" class="menu_button"><i class="fa-solid fa-arrow-rotate-left"></i> ขนาดเดิม</div></div>
+            <small class="ctb-hint">เลื่อนแล้วดูที่ตัวอย่างด้านบนได้เลย แถบจริงก็เปลี่ยนพร้อมกัน ไม่ต้องปิดหน้านี้ ขนาดแถบปรับความสูง ระยะ และตัวหนังสือชื่อแชท ขนาดไอคอนปรับเฉพาะไอคอน</small>
             <div class="ctb-row"><span>ความทึบพื้นหลัง</span><input type="range" id="ctb_opacity" min="0" max="100" step="5"><output id="ctb_opacity_val"></output></div>
             <label class="checkbox_label"><input type="checkbox" id="ctb_blur_theme"> เบลอตามค่าของธีม</label>
             <div class="ctb-row" id="ctb_blur_row"><span>เบลอ</span><input type="range" id="ctb_blur" min="0" max="30" step="1"><output id="ctb_blur_val"></output></div>
@@ -1245,6 +1296,7 @@ function renderSettings() {
             <label class="checkbox_label" id="ctb_island_row"><input type="checkbox" id="ctb_island_compact"> Island หดเป็นเม็ดเล็ก แตะเพื่อขยาย</label>
             <label class="checkbox_label" id="ctb_autohide_row"><input type="checkbox" id="ctb_autohide"> ซ่อนแถบตอนเลื่อนลง เลื่อนขึ้นแล้วกลับมา</label>
             <label class="checkbox_label"><input type="checkbox" id="ctb_stop"> แสดงปุ่มหยุดตอนกำลังเขียน</label>
+            </div>
 
             <div class="ctb-set-title">Quick Reply</div>
             <label class="checkbox_label"><input type="checkbox" id="ctb_qr_move"> ย้ายปุ่ม Quick Reply ขึ้นมาไว้ในปุ่มสายฟ้าบนแถบ</label>
@@ -1292,6 +1344,18 @@ function renderSettings() {
         applyLook();
         renderSettingsState();
     });
+    bindRange('ctb_bar_size', 'barSize', v => `${v}%`, applyLook);
+    bindRange('ctb_icon_size', 'iconSize', v => `${v}%`, applyLook);
+    q('ctb_size_reset').addEventListener('click', () => {
+        s.barSize = DEFAULTS.barSize;
+        s.iconSize = DEFAULTS.iconSize;
+        for (const [id, key] of [['ctb_bar_size', 'barSize'], ['ctb_icon_size', 'iconSize']]) {
+            q(id).value = s[key];
+            q(`${id}_val`).textContent = `${s[key]}%`;
+        }
+        save();
+        applyLook();
+    });
     bindRange('ctb_opacity', 'opacity', v => `${v}%`, applyLook);
     bindCheck('ctb_blur_theme', 'blurTheme', applyLook);
     bindRange('ctb_blur', 'blur', v => `${v}px`, applyLook);
@@ -1334,6 +1398,21 @@ function renderSettingsState() {
     root.querySelector('#ctb_offset_hint').hidden = !overlay;
     root.querySelector('#ctb_autohide_row').hidden = !overlay;
     root.querySelector('#ctb_island_row').hidden = s.mode !== 'island';
+    syncPreview();
+}
+
+/** The preview in the settings: on a phone the settings cover the bar, so the sizes, look and
+ *  opacity show here as they change. */
+function syncPreview() {
+    const pv = $id('ctb_preview');
+    if (!pv) return;
+    const s = settings();
+    pv.dataset.mode = s.mode;
+    pv.classList.toggle('ctb-preview-compact', s.mode === 'island' && !!s.islandCompact);
+    pv.querySelector('.ctb-preview-stage').style.setProperty('--ctb-bg', bgFor(s)); // resolved where the theme's colors are back
+    const name = (hasChat() && currentChatId()) || 'ชื่อแชท';
+    pv.querySelector('.ctb-preview-name > span').textContent = name;
+    pv.querySelector('.ctb-pill-name').textContent = (hasCharacter() && chatOwnerName()) || 'ชื่อตัวละคร';
 }
 
 // ---------------------------------------------------------------- diagnostics
