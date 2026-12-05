@@ -312,6 +312,8 @@ html.ctb-icon-sized .ctb-pill-stop {
 
 .ctb-pill-stop {
     display: none;
+    flex: 0 0 auto;
+    align-items: center;
     color: var(--ctb-accent);
     cursor: pointer;
 }
@@ -323,11 +325,190 @@ html.ctb-icon-sized .ctb-pill-stop {
 }
 
 .ctb-generating .ctb-pill-stop {
-    display: inline-block;
+    display: inline-flex;
 }
 
 @keyframes ctb-pulse {
     50% { opacity: 0.3; }
+}
+
+/* A moving stop icon already says "working", so the pulsing dot steps aside for it */
+.ctb-shell.ctb-generating:has(.ctb-pill-stop .ctb-anim) .ctb-pill-dot,
+.ctb-preview-stage.ctb-generating:has(.ctb-pill-stop .ctb-anim) .ctb-pill-dot {
+    display: none;
+}
+
+/* "กำลังเขียน..." with dots that take turns, so the pill looks busy without moving the words */
+.ctb-ellipsis > span {
+    display: inline-block;
+    animation: ctb-ellipsis 1.2s ease-in-out infinite; /* slop-ok: runs only while a reply is being written */
+}
+
+.ctb-ellipsis > span:nth-child(2) { animation-delay: 0.15s; }
+.ctb-ellipsis > span:nth-child(3) { animation-delay: 0.3s; }
+
+@keyframes ctb-ellipsis {
+    0%, 60%, 100% { opacity: 0.35; transform: none; }
+    30% { opacity: 1; transform: translateY(-0.18em); }
+}
+
+/* Writing starts: the pill gives a small squish, like it noticed */
+#ctbPill.ctb-bump {
+    animation: ctb-bump 0.45s var(--ctb-ease);
+}
+
+@keyframes ctb-bump {
+    0% { transform: scale(1); }
+    35% { transform: scale(1.06, 0.94); }
+    65% { transform: scale(0.98, 1.02); }
+    100% { transform: scale(1); }
+}
+
+/* Writing ends: "เสร็จแล้ว" with a check that pops in, then the pill goes back to the name only */
+.ctb-done .ctb-pill-state {
+    opacity: 1;
+    color: var(--ctb-accent);
+}
+
+.ctb-done .ctb-pill-state > i {
+    display: inline-block;
+    animation: ctb-pop 0.3s var(--ctb-ease);
+}
+
+@keyframes ctb-pop {
+    from { opacity: 0; transform: scale(0.5); }
+}
+
+/* ------------------------------------------------------------ moving stop icons */
+
+/* The bar's stop button when it draws one of the moving looks instead of the circle */
+#extensionTopBarStop.ctb-stop-fancy {
+    font-style: normal;
+}
+
+.ctb-anim {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.6em;
+    height: 1.1em;
+    line-height: 1;
+    color: var(--ctb-accent);
+}
+
+/* the small square that marks it as a stop button */
+.ctb-stop-badge {
+    position: absolute;
+    right: -0.1em;
+    bottom: -0.15em;
+    width: 0.36em;
+    height: 0.36em;
+    border-radius: 0;
+    background: currentColor;
+    box-shadow: 0 0 0 0.09em var(--ctb-bg, var(--SmartThemeBlurTintColor));
+}
+
+/* Pen: writes a line left to right, lifts, goes back */
+.ctb-anim-pen > i {
+    position: absolute;
+    left: 0;
+    bottom: 0.12em;
+    font-size: 0.8em;
+    transform-origin: 0 100%;
+    animation: ctb-pen 1.6s ease-in-out infinite; /* slop-ok: runs only while a reply is being written */
+}
+
+.ctb-pen-line {
+    position: absolute;
+    left: 0.05em;
+    right: 0.45em;
+    bottom: 0.06em;
+    height: 0.09em;
+    border-radius: var(--ctb-r-pill);
+    background: currentColor;
+    opacity: 0.6;
+    transform-origin: 0 50%;
+    transform: scaleX(0.6);
+    animation: ctb-pen-line 1.6s ease-in-out infinite; /* slop-ok: runs only while a reply is being written */
+}
+
+@keyframes ctb-pen {
+    0% { transform: translate(0, 0) rotate(0deg); }
+    15% { transform: translate(0.18em, -0.12em) rotate(-8deg); }
+    30% { transform: translate(0.36em, 0) rotate(0deg); }
+    45% { transform: translate(0.54em, -0.12em) rotate(-8deg); }
+    60% { transform: translate(0.72em, 0) rotate(0deg); }
+    80% { transform: translate(0.72em, -0.3em) rotate(10deg); }
+    100% { transform: translate(0, 0) rotate(0deg); }
+}
+
+@keyframes ctb-pen-line {
+    0% { transform: scaleX(0); opacity: 0.6; }
+    60% { transform: scaleX(1); opacity: 0.6; }
+    85% { transform: scaleX(1); opacity: 0; }
+    100% { transform: scaleX(0); opacity: 0; }
+}
+
+/* Pixel cat: walks in place, two frames, with a little hop */
+.ctb-anim-cat {
+    width: 2em;
+    justify-content: flex-start;
+}
+
+.ctb-cat {
+    display: block;
+    width: 1.6em;
+    height: 1em;
+    animation: ctb-cat-hop 0.5s steps(1) infinite; /* slop-ok: runs only while a reply is being written */
+}
+
+.ctb-cat-b {
+    visibility: hidden;
+}
+
+.ctb-cat .ctb-cat-a {
+    animation: ctb-cat-a 0.5s steps(1) infinite; /* slop-ok: runs only while a reply is being written */
+}
+
+.ctb-cat .ctb-cat-b {
+    animation: ctb-cat-b 0.5s steps(1) infinite; /* slop-ok: runs only while a reply is being written */
+}
+
+@keyframes ctb-cat-a {
+    0% { visibility: visible; }
+    50% { visibility: hidden; }
+}
+
+@keyframes ctb-cat-b {
+    0% { visibility: hidden; }
+    50% { visibility: visible; }
+}
+
+@keyframes ctb-cat-hop {
+    0% { transform: translateY(0); }
+    50% { transform: translateY(-0.06em); }
+}
+
+/* Typing dots: three dots bounce in turn */
+.ctb-anim-dots {
+    gap: 0.14em;
+}
+
+.ctb-anim-dots > span:not(.ctb-stop-badge) {
+    width: 0.26em;
+    height: 0.26em;
+    border-radius: var(--ctb-r-pill);
+    background: currentColor;
+    animation: ctb-typing 1s ease-in-out infinite; /* slop-ok: runs only while a reply is being written */
+}
+
+.ctb-anim-dots > span:nth-child(2) { animation-delay: 0.15s; }
+.ctb-anim-dots > span:nth-child(3) { animation-delay: 0.3s; }
+
+@keyframes ctb-typing {
+    0%, 60%, 100% { transform: translateY(0); opacity: 0.45; }
+    30% { transform: translateY(-0.28em); opacity: 1; }
 }
 
 /* Auto-hide while the user scrolls down */
@@ -742,6 +923,11 @@ html.ctb-pal .ctb-settings .ctb-preview-stage {
     cursor: default;
 }
 
+.ctb-preview-bar > .ctb-preview-stop {
+    color: var(--ctb-accent);
+    opacity: 1;
+}
+
 .ctb-preview-name {
     flex: 1 1 0;
     width: 0;
@@ -815,14 +1001,14 @@ html.ctb-pal :where(.ctb-pop, .ctb-settings) :is(.text_pole, textarea, input)::p
 
 /* ------------------------------------------------------------ reduced motion */
 
-body.reduced-motion :is(.ctb-shell, .ctb-pop),
-body.reduced-motion :is(.ctb-shell, .ctb-pop) * {
+body.reduced-motion :is(.ctb-shell, .ctb-pop, .ctb-preview),
+body.reduced-motion :is(.ctb-shell, .ctb-pop, .ctb-preview) * {
     animation: none !important;
 }
 
 @media (prefers-reduced-motion: reduce) {
-    :is(.ctb-shell, .ctb-pop),
-    :is(.ctb-shell, .ctb-pop) * {
+    :is(.ctb-shell, .ctb-pop, .ctb-preview),
+    :is(.ctb-shell, .ctb-pop, .ctb-preview) * {
         animation: none !important;
     }
 }

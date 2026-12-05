@@ -18,7 +18,7 @@
 
 import { installThemePalette } from './theme-palette.js';
 
-const VERSION = '1.1.0';
+const VERSION = '1.2.0';
 const MODULE = 'chatTopBar';
 const LOG = '[Chat Top Bar]';
 const BASE_URL = new URL('.', import.meta.url);
@@ -37,6 +37,7 @@ const DEFAULTS = Object.freeze({
     islandCompact: true,    // island starts as a small pill, tap to expand
     autoHide: true,         // hide while the user scrolls down (full / island)
     showStop: true,         // stop button in the bar while a reply is being written
+    stopIcon: 'circle',     // circle | pen | cat | dots: how the stop button looks while writing
     qrMove: true,           // move Quick Reply's bar into the panel
     qrKeepOpen: false,      // keep the panel open after pressing a button
     qrExtra: '',            // more CSS selectors to move into the panel
@@ -203,6 +204,81 @@ let conflict = false;
 
 const btn = {};
 
+// ---------------------------------------------------------------- the stop button's look
+
+const STOP_ICONS = ['circle', 'pen', 'cat', 'dots'];
+const stopIconStyle = () => (STOP_ICONS.includes(settings().stopIcon) ? settings().stopIcon : 'circle');
+
+/** Pixel rows ('X' = a pixel) to <rect>s, one per horizontal run so rows draw without seams. */
+function pixelRects(rows) {
+    let out = '';
+    rows.forEach((row, y) => {
+        for (let x = 0; x < row.length; x++) {
+            if (row[x] !== 'X') continue;
+            let w = 1;
+            while (row[x + w] === 'X') w++;
+            out += `<rect x="${x}" y="${y}" width="${w}" height="1"/>`;
+            x += w - 1;
+        }
+    });
+    return out;
+}
+
+// A walking pixel cat, 16×10, facing right. Frame A and B differ only in the tail and legs;
+// CSS swaps them, so with Reduced Motion frame A stays still.
+const CAT_BODY = [
+    '...........X...X',
+    '...........XXXXX',
+    '...........X.X.X',
+    '...........XXXXX',
+    '...XXXXXXXXXXXX.',
+    '..XXXXXXXXXXXX..',
+    '..XXXXXXXXXXXX..',
+    '...XXXXXXXXXXX..',
+];
+const CAT_A = ['', '.X', '.X', '..X', '', '', '', '', '...X..X...X..X', '...X..X...X..X'];
+const CAT_B = ['', '', 'X', '.X', '..X', '', '', '', '....X..X.X..X', '....X..X.X..X'];
+const CAT_SVG = `<svg class="ctb-cat" viewBox="0 0 16 10" shape-rendering="crispEdges" fill="currentColor" aria-hidden="true">`
+    + `${pixelRects(CAT_BODY)}<g class="ctb-cat-a">${pixelRects(CAT_A)}</g><g class="ctb-cat-b">${pixelRects(CAT_B)}</g></svg>`;
+
+/** What goes inside a stop button. The moving ones carry a small square in the corner, so they
+ *  still read as "tap to stop". */
+function stopIconMarkup(style) {
+    const badge = '<span class="ctb-stop-badge"></span>';
+    switch (style) {
+        case 'pen': return `<span class="ctb-anim ctb-anim-pen"><span class="ctb-pen-line"></span><i class="fa-solid fa-pencil"></i>${badge}</span>`;
+        case 'cat': return `<span class="ctb-anim ctb-anim-cat">${CAT_SVG}${badge}</span>`;
+        case 'dots': return `<span class="ctb-anim ctb-anim-dots"><span></span><span></span><span></span>${badge}</span>`;
+        default: return '<i class="fa-fw fa-solid fa-circle-stop"></i>';
+    }
+}
+
+/** The bar's stop button keeps its id and stays a Font Awesome icon in the circle look, so themes
+ *  made for it still work; the other looks draw inside it. */
+function syncStopIcon() {
+    const style = stopIconStyle();
+    if (btn.stop && btn.stop.dataset.look !== style) {
+        const plain = style === 'circle';
+        btn.stop.dataset.look = style;
+        for (const c of ['fa-fw', 'fa-solid', 'fa-circle-stop']) btn.stop.classList.toggle(c, plain);
+        btn.stop.classList.toggle('ctb-stop-fancy', !plain);
+        btn.stop.innerHTML = plain ? '' : stopIconMarkup(style);
+    }
+    const stop = pill?.querySelector('.ctb-pill-stop');
+    if (stop && stop.dataset.look !== style) {
+        stop.dataset.look = style;
+        stop.innerHTML = stopIconMarkup(style);
+    }
+    const pv = $id('ctb_preview');
+    if (pv) {
+        for (const el of pv.querySelectorAll('.ctb-pill-stop, .ctb-preview-stop')) {
+            if (el.dataset.look === style) continue;
+            el.dataset.look = style;
+            el.innerHTML = stopIconMarkup(style);
+        }
+    }
+}
+
 function icon(id, cls, title, onClick) {
     const el = document.createElement('i');
     el.id = id;
@@ -279,12 +355,16 @@ function build() {
             <span class="ctb-pill-dot"></span>
             <span class="ctb-pill-name"></span>
             <span class="ctb-pill-state"></span>
-            <i class="fa-fw fa-solid fa-circle-stop ctb-pill-stop" role="button" tabindex="0" title="หยุดเขียน" aria-label="หยุดเขียน"></i>`;
+            <span class="ctb-pill-stop" role="button" tabindex="0" title="หยุดเขียน" aria-label="หยุดเขียน"></span>`;
         pill.addEventListener('click', guard('Island', e => {
             if (e.target.closest('.ctb-pill-stop')) { stopGeneration(); return; }
             setIslandOpen(true);
         }));
-        pill.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setIslandOpen(true); } });
+        pill.addEventListener('keydown', e => {
+            if (e.key !== 'Enter' && e.key !== ' ') return;
+            e.preventDefault();
+            if (e.target.closest('.ctb-pill-stop')) stopGeneration(); else setIslandOpen(true);
+        });
 
         shell.append(pill, bar, connRow);
         shell.addEventListener('touchstart', () => {}, { passive: true }); // lets :active show on iPhone
@@ -585,16 +665,54 @@ function renameChatHistory() {
 }
 
 function stopGeneration() {
+    stoppedByUser = true;
     const el = $id('mes_stop');
     if (el) el.click(); else ctx().stopGeneration?.();
 }
 
+// The island answers the start and end of a reply: a small bounce when writing starts, and a
+// short "done" (or "stopped") in place of "writing…" when it ends.
+let wasGenerating = false;
+let stoppedByUser = false;
+let doneState = '';     // '' | 'done' | 'stopped'
+let doneTimer = 0;
+
+function bumpPill() {
+    if (!pill) return;
+    pill.classList.remove('ctb-bump');
+    void pill.offsetWidth; // restart the animation
+    pill.classList.add('ctb-bump');
+}
+
 function syncStopButton() {
     if (!shell) return;
+    if (generating !== wasGenerating) {
+        clearTimeout(doneTimer);
+        if (generating) {
+            doneState = '';
+            stoppedByUser = false;
+            bumpPill();
+        } else {
+            doneState = stoppedByUser ? 'stopped' : 'done';
+            stoppedByUser = false;
+            doneTimer = setTimeout(() => { doneState = ''; shell?.classList.remove('ctb-done'); syncPill(); }, 2000);
+        }
+        wasGenerating = generating;
+    }
+    syncStopIcon();
     const show = generating && settings().showStop;
     btn.stop.hidden = !show;
     shell.classList.toggle('ctb-generating', generating);
+    shell.classList.toggle('ctb-done', !!doneState);
     syncPill();
+}
+
+const ELLIPSIS = '<span class="ctb-ellipsis" aria-hidden="true"><span>.</span><span>.</span><span>.</span></span>';
+function pillStateMarkup() {
+    if (generating) return `กำลังเขียน${ELLIPSIS}`;
+    if (doneState === 'done') return '<i class="fa-solid fa-check"></i> เสร็จแล้ว';
+    if (doneState === 'stopped') return '<i class="fa-solid fa-hand"></i> หยุดแล้ว';
+    return '';
 }
 
 function syncButtons() {
@@ -614,7 +732,14 @@ function syncPill() {
     if (!pill) return;
     const name = chatOwnerName() || 'SillyTavern';
     pill.querySelector('.ctb-pill-name').textContent = name;
-    pill.querySelector('.ctb-pill-state').textContent = generating ? 'กำลังเขียน…' : '';
+    // Rewritten only when the state changes, so the moving dots do not restart on every sync.
+    const state = pill.querySelector('.ctb-pill-state');
+    const key = generating ? 'gen' : doneState;
+    if (state.dataset.key !== key) {
+        state.dataset.key = key;
+        state.innerHTML = pillStateMarkup();
+        state.setAttribute('aria-label', generating ? 'กำลังเขียน' : state.textContent.trim());
+    }
     pill.title = `${currentChatId() ?? name} · แตะเพื่อขยาย`;
 }
 
@@ -1258,16 +1383,19 @@ function renderSettings() {
             <div class="ctb-set-title">หน้าตา</div>
             <div class="ctb-preview" id="ctb_preview" aria-hidden="true">
                 <div class="ctb-preview-label">ตัวอย่าง · เปลี่ยนตามทันที</div>
-                <div class="ctb-preview-stage">
+                <div class="ctb-preview-stage ctb-generating">
                     <div class="ctb-preview-island">
                         <span class="ctb-pill-dot"></span>
                         <span class="ctb-pill-name"></span>
+                        <span class="ctb-pill-state">กำลังเขียน${ELLIPSIS}</span>
+                        <span class="ctb-pill-stop"></span>
                     </div>
                     <div class="ctb-preview-bar">
                         <i class="fa-fw fa-solid fa-plug ctb-btn"></i>
                         <span class="ctb-preview-name"><span></span><i class="fa-solid fa-caret-down"></i></span>
                         <i class="fa-fw fa-solid fa-magnifying-glass ctb-btn"></i>
                         <span class="ctb-btn ctb-btn-wrap"><i class="fa-fw fa-solid fa-bolt"></i><span class="ctb-badge">3</span></span>
+                        <span class="ctb-btn ctb-preview-stop"></span>
                         <i class="fa-fw fa-solid fa-address-book ctb-btn"></i>
                         <i class="fa-fw fa-solid fa-comments ctb-btn"></i>
                         <i class="fa-fw fa-solid fa-xmark ctb-btn"></i>
@@ -1296,6 +1424,15 @@ function renderSettings() {
             <label class="checkbox_label" id="ctb_island_row"><input type="checkbox" id="ctb_island_compact"> Island หดเป็นเม็ดเล็ก แตะเพื่อขยาย</label>
             <label class="checkbox_label" id="ctb_autohide_row"><input type="checkbox" id="ctb_autohide"> ซ่อนแถบตอนเลื่อนลง เลื่อนขึ้นแล้วกลับมา</label>
             <label class="checkbox_label"><input type="checkbox" id="ctb_stop"> แสดงปุ่มหยุดตอนกำลังเขียน</label>
+            <div class="ctb-row"><span>ไอคอนปุ่มหยุด</span>
+                <select id="ctb_stop_icon">
+                    <option value="circle">วงกลมหยุด</option>
+                    <option value="pen">ปากกากำลังเขียน</option>
+                    <option value="cat">แมวพิกเซล</option>
+                    <option value="dots">จุดกำลังพิมพ์</option>
+                </select>
+            </div>
+            <small class="ctb-hint">ขึ้นตอนกำลังเขียน ทั้งบนแถบและในเม็ด Island กดแล้วหยุดเหมือนเดิม แบบที่ขยับได้มีสี่เหลี่ยมเล็กที่มุมบอกว่าเป็นปุ่มหยุด ดูได้ที่ตัวอย่างด้านบน</small>
             </div>
 
             <div class="ctb-set-title">Quick Reply</div>
@@ -1364,6 +1501,13 @@ function renderSettings() {
     bindCheck('ctb_island_compact', 'islandCompact', () => { islandOpen = false; applyLook(); });
     bindCheck('ctb_autohide', 'autoHide', () => setAutoHidden(false));
     bindCheck('ctb_stop', 'showStop', syncStopButton);
+    q('ctb_stop_icon').value = stopIconStyle();
+    q('ctb_stop_icon').addEventListener('change', e => {
+        s.stopIcon = e.target.value;
+        save();
+        syncStopButton();
+        renderSettingsState();
+    });
     bindCheck('ctb_qr_move', 'qrMove', absorb);
     bindCheck('ctb_qr_keep', 'qrKeepOpen');
     const extra = q('ctb_qr_extra');
@@ -1413,6 +1557,8 @@ function syncPreview() {
     const name = (hasChat() && currentChatId()) || 'ชื่อแชท';
     pv.querySelector('.ctb-preview-name > span').textContent = name;
     pv.querySelector('.ctb-pill-name').textContent = (hasCharacter() && chatOwnerName()) || 'ชื่อตัวละคร';
+    pv.querySelector('.ctb-preview-stop').hidden = !s.showStop;
+    syncStopIcon();
 }
 
 // ---------------------------------------------------------------- diagnostics
