@@ -1013,6 +1013,47 @@ body.reduced-motion :is(.ctb-shell, .ctb-pop, .ctb-preview) * {
     }
 }
 
+/* "ให้ไอคอนขยับแม้เปิดลดการเคลื่อนไหว": the writing icons only, back on over the rules above and
+   over any "animation: none" a theme or SillyTavern puts on everything. They are small, move in
+   place and stop when the reply is done; the bounce and the panels stay still. */
+html.ctb-anim-always .ctb-generating .ctb-pill-dot {
+    animation: ctb-pulse 1.2s ease-in-out infinite !important; /* slop-ok: only while writing, user opted in */
+}
+
+html.ctb-anim-always .ctb-ellipsis > span {
+    animation: ctb-ellipsis 1.2s ease-in-out infinite !important; /* slop-ok: only while writing, user opted in */
+}
+
+html.ctb-anim-always .ctb-ellipsis > span:nth-child(2) { animation-delay: 0.15s !important; }
+html.ctb-anim-always .ctb-ellipsis > span:nth-child(3) { animation-delay: 0.3s !important; }
+
+html.ctb-anim-always .ctb-anim-pen > i {
+    animation: ctb-pen 1.6s ease-in-out infinite !important; /* slop-ok: only while writing, user opted in */
+}
+
+html.ctb-anim-always .ctb-anim-pen > .ctb-pen-line {
+    animation: ctb-pen-line 1.6s ease-in-out infinite !important; /* slop-ok: only while writing, user opted in */
+}
+
+html.ctb-anim-always .ctb-anim-cat > .ctb-cat {
+    animation: ctb-cat-hop 0.5s steps(1) infinite !important; /* slop-ok: only while writing, user opted in */
+}
+
+html.ctb-anim-always .ctb-cat .ctb-cat-a {
+    animation: ctb-cat-a 0.5s steps(1) infinite !important; /* slop-ok: only while writing, user opted in */
+}
+
+html.ctb-anim-always .ctb-cat .ctb-cat-b {
+    animation: ctb-cat-b 0.5s steps(1) infinite !important; /* slop-ok: only while writing, user opted in */
+}
+
+html.ctb-anim-always .ctb-anim-dots > span:not(.ctb-stop-badge) {
+    animation: ctb-typing 1s ease-in-out infinite !important; /* slop-ok: only while writing, user opted in */
+}
+
+html.ctb-anim-always .ctb-anim-dots > span:nth-child(2) { animation-delay: 0.15s !important; }
+html.ctb-anim-always .ctb-anim-dots > span:nth-child(3) { animation-delay: 0.3s !important; }
+
 /* SillyTavern gives buttons width: min-content; with overflow-wrap: anywhere on the panel that is
    one letter wide and the label stacks into a column. Let a label take its own width (it still
    wraps between words on a narrow screen). */

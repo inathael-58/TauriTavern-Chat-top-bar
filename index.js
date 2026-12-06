@@ -18,7 +18,7 @@
 
 import { installThemePalette } from './theme-palette.js';
 
-const VERSION = '1.2.0';
+const VERSION = '1.2.1';
 const MODULE = 'chatTopBar';
 const LOG = '[Chat Top Bar]';
 const BASE_URL = new URL('.', import.meta.url);
@@ -38,6 +38,7 @@ const DEFAULTS = Object.freeze({
     autoHide: true,         // hide while the user scrolls down (full / island)
     showStop: true,         // stop button in the bar while a reply is being written
     stopIcon: 'circle',     // circle | pen | cat | dots: how the stop button looks while writing
+    motionAlways: false,    // the writing icons keep moving even with Reduced Motion on
     qrMove: true,           // move Quick Reply's bar into the panel
     qrKeepOpen: false,      // keep the panel open after pressing a button
     qrExtra: '',            // more CSS selectors to move into the panel
@@ -251,6 +252,16 @@ function stopIconMarkup(style) {
         case 'dots': return `<span class="ctb-anim ctb-anim-dots"><span></span><span></span><span></span>${badge}</span>`;
         default: return '<i class="fa-fw fa-solid fa-circle-stop"></i>';
     }
+}
+
+/** Reduced Motion is on in SillyTavern, or the device asks for it (iPhone Reduce Motion, Android
+ *  Remove animations, Windows "Show animations" off). SillyTavern turns its own on to match. */
+const reducedMotion = () => document.body.classList.contains('reduced-motion') || matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+/** The writing icons are small, stay in place and stop when the reply ends, so the user may let
+ *  them move under Reduced Motion. The rest (the bounce, panels) stays still either way. */
+function applyMotion() {
+    document.documentElement.classList.toggle('ctb-anim-always', !!settings().motionAlways);
 }
 
 /** The bar's stop button keeps its id and stays a Font Awesome icon in the circle look, so themes
@@ -495,6 +506,7 @@ function applySize() {
 
 function applyLook() {
     applySize();
+    applyMotion();
     if (!shell) return;
     const s = settings();
     const st = shell.style;
@@ -1308,7 +1320,7 @@ async function jumpToMessage(id) {
         el = find();
     }
     if (!el) { toast.info('ข้อความนี้ยังไม่ได้แสดงบนจอ · เลื่อนขึ้นไปโหลดข้อความเก่าก่อนแล้วค้นอีกครั้ง'); return; }
-    const reduce = document.body.classList.contains('reduced-motion') || matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const reduce = reducedMotion();
     el.scrollIntoView({ block: 'center', behavior: reduce ? 'auto' : 'smooth' });
     el.classList.add('ctb-flash');
     setTimeout(() => el.classList.remove('ctb-flash'), 1600);
@@ -1433,6 +1445,8 @@ function renderSettings() {
                 </select>
             </div>
             <small class="ctb-hint">ขึ้นตอนกำลังเขียน ทั้งบนแถบและในเม็ด Island กดแล้วหยุดเหมือนเดิม แบบที่ขยับได้มีสี่เหลี่ยมเล็กที่มุมบอกว่าเป็นปุ่มหยุด ดูได้ที่ตัวอย่างด้านบน</small>
+            <label class="checkbox_label"><input type="checkbox" id="ctb_motion_always"> ให้ไอคอนขยับแม้เปิดลดการเคลื่อนไหว (Reduced Motion)</label>
+            <small class="ctb-hint ctb-motion-note" id="ctb_motion_note" hidden>ตอนนี้เปิดลดการเคลื่อนไหวอยู่ (ใน SillyTavern ที่ User Settings หรือในตั้งค่าของเครื่อง) ไอคอนจึงนิ่ง ติ๊กช่องด้านบนถ้าอยากให้ขยับ ส่วนอื่นของแถบยังนิ่งเหมือนเดิม</small>
             </div>
 
             <div class="ctb-set-title">Quick Reply</div>
@@ -1508,6 +1522,7 @@ function renderSettings() {
         syncStopButton();
         renderSettingsState();
     });
+    bindCheck('ctb_motion_always', 'motionAlways', applyMotion);
     bindCheck('ctb_qr_move', 'qrMove', absorb);
     bindCheck('ctb_qr_keep', 'qrKeepOpen');
     const extra = q('ctb_qr_extra');
@@ -1559,6 +1574,8 @@ function syncPreview() {
     pv.querySelector('.ctb-pill-name').textContent = (hasCharacter() && chatOwnerName()) || 'ชื่อตัวละคร';
     pv.querySelector('.ctb-preview-stop').hidden = !s.showStop;
     syncStopIcon();
+    const note = $id('ctb_motion_note');
+    if (note) note.hidden = !(reducedMotion() && !s.motionAlways);
 }
 
 // ---------------------------------------------------------------- diagnostics
@@ -1604,6 +1621,10 @@ async function diagnose() {
     const vv = window.visualViewport;
     add('viewport', `${innerWidth}x${innerHeight} · vv ${vv ? `${Math.round(vv.width)}x${Math.round(vv.height)} scale ${vv.scale}` : '-'} · dpr ${devicePixelRatio}`);
     add('settings', JSON.stringify(settings()));
+    {
+        const icon = pill?.querySelector('.ctb-anim > :not(.ctb-stop-badge)') ?? $id('ctb_preview')?.querySelector('.ctb-anim > :not(.ctb-stop-badge)');
+        add('motion', `body.reduced-motion ${document.body.classList.contains('reduced-motion')} · OS reduce ${matchMedia('(prefers-reduced-motion: reduce)').matches} · always ${!!settings().motionAlways} · icon animation ${icon ? getComputedStyle(icon).animationName : '-'}`);
+    }
     add('theme', `${ctx().powerUserSettings?.theme ?? '?'} · custom CSS ${String(ctx().powerUserSettings?.custom_css ?? '').length} chars`);
     add('Top Info Bar', conflict ? 'ENABLED (bar not built)' : 'not found');
     add('built', `${built} · parent ${elName(shell?.parentElement)} · mode ${settings().mode} · island open ${islandOpen} · hidden ${autoHidden}`);
@@ -1800,6 +1821,7 @@ async function init() {
     try { installThemePalette({ prefix: 'ctb' }); } catch (err) { console.warn(LOG, 'theme palette', err); }
     settings();
     tidySettings();
+    applyMotion();
     await loadModules();
     renderSettings();
     watch();
