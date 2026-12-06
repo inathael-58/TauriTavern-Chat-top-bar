@@ -19,7 +19,7 @@
 
 import { installThemePalette } from './theme-palette.js';
 
-const VERSION = '1.3.1';
+const VERSION = '1.3.2';
 const MODULE = 'chatTopBar';
 const LOG = '[Chat Top Bar]';
 const BASE_URL = new URL('.', import.meta.url);
@@ -829,8 +829,9 @@ function syncMem() {
     let key, html, title;
     if (memBusy) {
         const label = MEM_LABEL[mem?.kind] ?? 'สรุปความจำ';
-        key = `busy|${label}|${count}`;
-        html = `<i class="fa-solid fa-brain"></i><span class="ctb-mem-text">${esc(label)}</span>${count ? `<span class="ctb-mem-count">${count}</span>` : ''}`;
+        const ic = memIcon();
+        key = `busy|${label}|${count}|${ic}`;
+        html = `<span class="ctb-mem-icon" aria-hidden="true">${ic}</span><span class="ctb-mem-text">${esc(label)}</span>${count ? `<span class="ctb-mem-count">${count}</span>` : ''}`;
         title = `Memory Hub: ${mem?.label || label} ${mem?.range || ''}`.trim() + (mem?.queued ? ` · รอคิวอีก ${mem.queued}` : '') + ' · แตะเพื่อดู';
     } else if (memDone === 'ok') {
         key = 'ok';
@@ -847,6 +848,15 @@ function syncMem() {
         el.title = title;
     }
     btn.mem?.setAttribute('aria-label', title); // the text may be hidden on a narrow bar
+}
+
+/** Memory Hub's own icon (the bookmark, or whatever is picked in its settings): from its status
+ *  (2.5.3+), else copied from its bar button, else a plain bookmark. */
+function memIcon() {
+    if (typeof mem?.iconHtml === 'string' && mem.iconHtml.trim()) return mem.iconHtml;
+    const slot = $id('mh_topbar_btn')?.querySelector('.mh_icon_slot');
+    if (slot?.innerHTML.trim()) return slot.innerHTML;
+    return '<i class="fa-solid fa-bookmark"></i>';
 }
 
 /** Tapping the label opens Memory Hub's own panel under the bar (the island expands for it). */
