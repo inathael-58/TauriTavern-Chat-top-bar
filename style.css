@@ -420,6 +420,22 @@ html.ctb-sized #extensionTopBar > .ctb-bar-mem {
     }
 }
 
+/* Memory Hub's own icon: a Font Awesome icon, its bookmark SVG or an emoji, one text line tall */
+.ctb-mem-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 1em;
+    height: 1em;
+    line-height: 1;
+}
+
+.ctb-mem-icon .mh_svg {
+    width: 1.15em;
+    height: 1.15em;
+    display: block;
+}
+
 .ctb-mem-count {
     font-variant-numeric: tabular-nums;
     opacity: 0.8;
