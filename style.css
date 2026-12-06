@@ -456,6 +456,15 @@ html.ctb-icon-sized .ctb-pill-stop {
     justify-content: flex-start;
 }
 
+/* "แสดงสี่เหลี่ยมหยุดเล็ก ๆ" off: no square, and the cat no longer needs room for it */
+html.ctb-no-stop-badge .ctb-stop-badge {
+    display: none;
+}
+
+html.ctb-no-stop-badge .ctb-anim-cat {
+    width: 1.6em;
+}
+
 .ctb-cat {
     display: block;
     width: 1.6em;

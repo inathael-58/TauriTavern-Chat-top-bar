@@ -18,7 +18,7 @@
 
 import { installThemePalette } from './theme-palette.js';
 
-const VERSION = '1.2.1';
+const VERSION = '1.2.2';
 const MODULE = 'chatTopBar';
 const LOG = '[Chat Top Bar]';
 const BASE_URL = new URL('.', import.meta.url);
@@ -39,6 +39,7 @@ const DEFAULTS = Object.freeze({
     showStop: true,         // stop button in the bar while a reply is being written
     stopIcon: 'circle',     // circle | pen | cat | dots: how the stop button looks while writing
     motionAlways: false,    // the writing icons keep moving even with Reduced Motion on
+    stopBadge: true,        // the small stop square in the corner of the moving stop icons
     qrMove: true,           // move Quick Reply's bar into the panel
     qrKeepOpen: false,      // keep the panel open after pressing a button
     qrExtra: '',            // more CSS selectors to move into the panel
@@ -261,7 +262,9 @@ const reducedMotion = () => document.body.classList.contains('reduced-motion') |
 /** The writing icons are small, stay in place and stop when the reply ends, so the user may let
  *  them move under Reduced Motion. The rest (the bounce, panels) stays still either way. */
 function applyMotion() {
-    document.documentElement.classList.toggle('ctb-anim-always', !!settings().motionAlways);
+    const root = document.documentElement;
+    root.classList.toggle('ctb-anim-always', !!settings().motionAlways);
+    root.classList.toggle('ctb-no-stop-badge', !settings().stopBadge);
 }
 
 /** The bar's stop button keeps its id and stays a Font Awesome icon in the circle look, so themes
@@ -1444,7 +1447,8 @@ function renderSettings() {
                     <option value="dots">จุดกำลังพิมพ์</option>
                 </select>
             </div>
-            <small class="ctb-hint">ขึ้นตอนกำลังเขียน ทั้งบนแถบและในเม็ด Island กดแล้วหยุดเหมือนเดิม แบบที่ขยับได้มีสี่เหลี่ยมเล็กที่มุมบอกว่าเป็นปุ่มหยุด ดูได้ที่ตัวอย่างด้านบน</small>
+            <small class="ctb-hint">ขึ้นตอนกำลังเขียน ทั้งบนแถบและในเม็ด Island กดแล้วหยุดเหมือนเดิม ดูได้ที่ตัวอย่างด้านบน</small>
+            <label class="checkbox_label" id="ctb_stop_badge_row"><input type="checkbox" id="ctb_stop_badge"> แสดงสี่เหลี่ยมหยุดเล็ก ๆ ที่มุมไอคอน</label>
             <label class="checkbox_label"><input type="checkbox" id="ctb_motion_always"> ให้ไอคอนขยับแม้เปิดลดการเคลื่อนไหว (Reduced Motion)</label>
             <small class="ctb-hint ctb-motion-note" id="ctb_motion_note" hidden>ตอนนี้เปิดลดการเคลื่อนไหวอยู่ (ใน SillyTavern ที่ User Settings หรือในตั้งค่าของเครื่อง) ไอคอนจึงนิ่ง ติ๊กช่องด้านบนถ้าอยากให้ขยับ ส่วนอื่นของแถบยังนิ่งเหมือนเดิม</small>
             </div>
@@ -1523,6 +1527,7 @@ function renderSettings() {
         renderSettingsState();
     });
     bindCheck('ctb_motion_always', 'motionAlways', applyMotion);
+    bindCheck('ctb_stop_badge', 'stopBadge', applyMotion);
     bindCheck('ctb_qr_move', 'qrMove', absorb);
     bindCheck('ctb_qr_keep', 'qrKeepOpen');
     const extra = q('ctb_qr_extra');
@@ -1574,6 +1579,8 @@ function syncPreview() {
     pv.querySelector('.ctb-pill-name').textContent = (hasCharacter() && chatOwnerName()) || 'ชื่อตัวละคร';
     pv.querySelector('.ctb-preview-stop').hidden = !s.showStop;
     syncStopIcon();
+    const badgeRow = $id('ctb_stop_badge_row');
+    if (badgeRow) badgeRow.hidden = stopIconStyle() === 'circle';
     const note = $id('ctb_motion_note');
     if (note) note.hidden = !(reducedMotion() && !s.motionAlways);
 }
