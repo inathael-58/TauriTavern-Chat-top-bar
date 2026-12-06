@@ -14,12 +14,12 @@
  *   into a panel under the bar, so bot script buttons stop eating the screen.
  * - Three looks: legacy (like the old bar), full (full width, under the top bar), island (a
  *   floating pill that shows the chat name and live generation state, tap to expand).
- * - The island also blinks a label while Memory Hub summarizes ('memoryhub:status' events).
+ * - A blinking label on the bar and the island while Memory Hub summarizes ('memoryhub:status').
  */
 
 import { installThemePalette } from './theme-palette.js';
 
-const VERSION = '1.3.0';
+const VERSION = '1.3.1';
 const MODULE = 'chatTopBar';
 const LOG = '[Chat Top Bar]';
 const BASE_URL = new URL('.', import.meta.url);
@@ -41,7 +41,7 @@ const DEFAULTS = Object.freeze({
     stopIcon: 'circle',     // circle | pen | cat | dots: how the stop button looks while writing
     motionAlways: false,    // the writing icons keep moving even with Reduced Motion on
     stopBadge: true,        // the small stop square in the corner of the moving stop icons
-    memBadge: true,         // island: blinking label while Memory Hub summarizes
+    memBadge: true,         // blinking label on the bar / island while Memory Hub summarizes
     qrMove: true,           // move Quick Reply's bar into the panel
     qrKeepOpen: false,      // keep the panel open after pressing a button
     qrExtra: '',            // more CSS selectors to move into the panel
@@ -343,12 +343,22 @@ function build() {
         btn.qr.addEventListener('click', e => { e.preventDefault(); qrRun(); });
         btn.qr.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); qrRun(); } });
 
+        // Memory Hub at work: a blinking label (see syncMem); tap opens Memory Hub's panel
+        btn.mem = document.createElement('span');
+        btn.mem.id = 'extensionTopBarMemory';
+        btn.mem.className = 'ctb-mem ctb-bar-mem';
+        btn.mem.setAttribute('role', 'button');
+        btn.mem.tabIndex = 0;
+        btn.mem.hidden = true;
+        btn.mem.addEventListener('click', e => { e.preventDefault(); openMemoryHub(); });
+        btn.mem.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openMemoryHub(); } });
+
         btn.stop = icon('extensionTopBarStop', 'fa-circle-stop', 'หยุดเขียน', stopGeneration);
         btn.manager = icon('extensionTopBarChatManager', 'fa-address-book', 'Chat Manager', openChatManager);
         btn.newChat = icon('extensionTopBarNewChat', 'fa-comments', 'แชทใหม่', () => clickST('option_start_new_chat'));
         btn.close = icon('extensionTopBarCloseChat', 'fa-xmark', 'ปิดแชท', () => clickST('option_close_chat'));
 
-        bar.append(btn.conn, chatSelect, btn.search, btn.qr, btn.stop, btn.manager, btn.newChat, btn.close);
+        bar.append(btn.conn, chatSelect, btn.mem, btn.search, btn.qr, btn.stop, btn.manager, btn.newChat, btn.close);
 
         // Connection profile row: same ids and children as Top Info Bar, so Preset Formatting
         // can put its preset dropdown in front of it.
@@ -370,7 +380,7 @@ function build() {
         pill.innerHTML = `
             <span class="ctb-pill-dot"></span>
             <span class="ctb-pill-name"></span>
-            <span class="ctb-pill-mem" hidden></span>
+            <span class="ctb-mem ctb-pill-mem" hidden></span>
             <span class="ctb-pill-state"></span>
             <span class="ctb-pill-stop" role="button" tabindex="0" title="หยุดเขียน" aria-label="หยุดเขียน"></span>`;
         pill.addEventListener('click', guard('Island', e => {
@@ -764,8 +774,9 @@ function syncPill() {
 
 // ---------------------------------------------------------------- Memory Hub on the island
 
-// While Memory Hub summarizes, the pill shows a blinking label ("สรุปความจำ 2/5") next to the
-// name, and when it ends a short "จำแล้ว" (or "สรุปไม่สำเร็จ"). Memory Hub 2.1.7+ sends
+// While Memory Hub summarizes, a blinking label ("สรุปความจำ 2/5") sits next to the chat name on
+// the bar and next to the name on the island pill; when it ends, a short "จำแล้ว" (or
+// "สรุปไม่สำเร็จ"). On a narrow bar it keeps only the icon and the count. Memory Hub 2.1.7+ sends
 // 'memoryhub:status' on document; older versions are read from their button on the bar, which
 // has .mh_busy while working.
 let mem = null;           // last status from Memory Hub
@@ -777,7 +788,7 @@ let memDoneTimer = 0;
 
 const MEM_LABEL = { summary: 'สรุปความจำ', arc: 'รวมเป็นภาค', range: 'สรุปช่วง', optimize: 'จัดระเบียบความจำ', overview: 'เขียนเรื่องย่อ' };
 
-const memShowing = () => memBusy && !!settings().memBadge && settings().mode === 'island';
+const memShowing = () => memBusy && !!settings().memBadge;
 
 function onMemStatus(st) {
     if (!st || typeof st !== 'object') return;
@@ -794,7 +805,7 @@ function onMemStatus(st) {
             if (memDone) memDoneTimer = setTimeout(() => { memDone = ''; syncMem(); }, memDone === 'bad' ? 4000 : 2500);
         }
         memBusy = busy;
-        if (busy && settings().memBadge && settings().mode === 'island') { bumpPill(); setAutoHidden(false); }
+        if (busy && settings().memBadge) { bumpPill(); setAutoHidden(false); }
     }
     mem = st;
     syncMem();
@@ -802,14 +813,17 @@ function onMemStatus(st) {
 
 function syncMem() {
     if (!pill || !shell) return;
-    const el = pill.querySelector('.ctb-pill-mem');
+    const els = [pill.querySelector('.ctb-pill-mem'), btn.mem].filter(Boolean);
     const on = !!settings().memBadge;
     const show = on && (memBusy || !!memDone);
     shell.classList.toggle('ctb-mem-busy', on && memBusy);
     shell.classList.toggle('ctb-mem-done', on && !memBusy && !!memDone);
     shell.classList.toggle('ctb-mem-bad', on && !memBusy && memDone === 'bad');
-    el.hidden = !show;
-    if (!show) { el.dataset.key = ''; el.textContent = ''; el.removeAttribute('title'); return; }
+    for (const el of els) el.hidden = !show;
+    if (!show) {
+        for (const el of els) { el.dataset.key = ''; el.textContent = ''; el.removeAttribute('title'); el.removeAttribute('aria-label'); }
+        return;
+    }
     const total = Number(mem?.total) || 0;
     const count = memBusy && total > 1 ? `${Math.min((Number(mem?.done) || 0) + 1, total)}/${total}` : '';
     let key, html, title;
@@ -828,8 +842,11 @@ function syncMem() {
         title = `Memory Hub: ${mem?.last?.text || 'สรุปไม่สำเร็จ'} · แตะเพื่อดู`;
     }
     // rewritten only when it changes, so the blink does not restart on every update
-    if (el.dataset.key !== key) { el.dataset.key = key; el.innerHTML = html; }
-    el.title = title;
+    for (const el of els) {
+        if (el.dataset.key !== key) { el.dataset.key = key; el.innerHTML = html; }
+        el.title = title;
+    }
+    btn.mem?.setAttribute('aria-label', title); // the text may be hidden on a narrow bar
 }
 
 /** Tapping the label opens Memory Hub's own panel under the bar (the island expands for it). */
@@ -1537,8 +1554,8 @@ function renderSettings() {
             <div class="ctb-row" id="ctb_offset_row"><span>ระยะจากแถบด้านบน</span><input type="range" id="ctb_offset" min="-40" max="80" step="2"><output id="ctb_offset_val"></output></div>
             <small class="ctb-hint" id="ctb_offset_hint">ใช้กับเต็มจอและ Island เผื่อธีมที่มีลายห้อยใต้แถบด้านบน</small>
             <label class="checkbox_label" id="ctb_island_row"><input type="checkbox" id="ctb_island_compact"> Island หดเป็นเม็ดเล็ก แตะเพื่อขยาย</label>
-            <label class="checkbox_label" id="ctb_mem_row"><input type="checkbox" id="ctb_mem_badge"> ป้ายกะพริบบนเม็ดตอน Memory Hub กำลังสรุปความจำ</label>
-            <small class="ctb-hint" id="ctb_mem_hint">ขึ้น สรุปความจำ 2/5 ข้างชื่อ จบแล้วขึ้น จำแล้ว สั้น ๆ แตะป้ายเพื่อเปิดแผง Memory Hub</small>
+            <label class="checkbox_label" id="ctb_mem_row"><input type="checkbox" id="ctb_mem_badge"> ป้ายกะพริบตอน Memory Hub กำลังสรุปความจำ</label>
+            <small class="ctb-hint" id="ctb_mem_hint">ขึ้น สรุปความจำ 2/5 ข้างชื่อแชทบนแถบ และข้างชื่อบนเม็ด Island จบแล้วขึ้น จำแล้ว สั้น ๆ บนจอแคบเหลือแค่ไอคอนกับตัวเลข แตะป้ายเพื่อเปิดแผง Memory Hub</small>
             <label class="checkbox_label" id="ctb_autohide_row"><input type="checkbox" id="ctb_autohide"> ซ่อนแถบตอนเลื่อนลง เลื่อนขึ้นแล้วกลับมา</label>
             <label class="checkbox_label"><input type="checkbox" id="ctb_stop"> แสดงปุ่มหยุดตอนกำลังเขียน</label>
             <div class="ctb-row"><span>ไอคอนปุ่มหยุด</span>
@@ -1665,9 +1682,6 @@ function renderSettingsState() {
     root.querySelector('#ctb_offset_hint').hidden = !overlay;
     root.querySelector('#ctb_autohide_row').hidden = !overlay;
     root.querySelector('#ctb_island_row').hidden = s.mode !== 'island';
-    const memRow = s.mode !== 'island' || !s.islandCompact;
-    root.querySelector('#ctb_mem_row').hidden = memRow;
-    root.querySelector('#ctb_mem_hint').hidden = memRow;
     syncPreview();
 }
 
@@ -1740,7 +1754,7 @@ async function diagnose() {
     }
     add('theme', `${ctx().powerUserSettings?.theme ?? '?'} · custom CSS ${String(ctx().powerUserSettings?.custom_css ?? '').length} chars`);
     add('Top Info Bar', conflict ? 'ENABLED (bar not built)' : 'not found');
-    add('Memory Hub', `${globalThis.MemoryHub?.version ?? ($id('mh_topbar_btn') ? 'button only' : 'not found')} · ${memFromEvent ? 'events' : 'button'} · busy ${memBusy} · ${mem?.kind ?? '-'} ${mem?.done ?? ''}/${mem?.total ?? ''} · shown ${!!pill && !pill.querySelector('.ctb-pill-mem')?.hidden}`);
+    add('Memory Hub', `${globalThis.MemoryHub?.version ?? ($id('mh_topbar_btn') ? 'button only' : 'not found')} · ${memFromEvent ? 'events' : 'button'} · busy ${memBusy} · ${mem?.kind ?? '-'} ${mem?.done ?? ''}/${mem?.total ?? ''} · pill ${!!pill && !pill.querySelector('.ctb-pill-mem')?.hidden} · bar ${!!btn.mem && !btn.mem.hidden} ${rectOf(btn.mem)}`);
     add('built', `${built} · parent ${elName(shell?.parentElement)} · mode ${settings().mode} · island open ${islandOpen} · hidden ${autoHidden}`);
     add('shell rect', rectOf(shell));
     add('top bar rect', `#top-bar ${rectOf($id('top-bar'))} · #top-settings-holder ${rectOf($id('top-settings-holder'))}`);

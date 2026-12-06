@@ -379,9 +379,9 @@ html.ctb-icon-sized .ctb-pill-stop {
     from { opacity: 0; transform: scale(0.5); }
 }
 
-/* Memory Hub is summarizing: a blinking label next to the name ("สรุปความจำ 2/5") and the dot
-   lights up; when it ends, "จำแล้ว" pops in for a moment. */
-.ctb-pill-mem {
+/* Memory Hub is summarizing: a blinking label next to the name ("สรุปความจำ 2/5") on the pill and
+   on the bar, and the pill's dot lights up; when it ends, "จำแล้ว" pops in for a moment. */
+.ctb-mem {
     flex: 0 0 auto;
     display: inline-flex;
     align-items: center;
@@ -397,8 +397,27 @@ html.ctb-icon-sized .ctb-pill-stop {
     cursor: pointer;
 }
 
-.ctb-pill-mem[hidden] {
-    display: none;
+.ctb-mem[hidden] {
+    display: none !important;
+}
+
+/* on the bar it sits next to the chat name and keeps the bar's height */
+#extensionTopBar > .ctb-bar-mem {
+    flex: 0 0 auto;
+    max-width: 45%;
+    margin-inline: 2px;
+    overflow: hidden;
+}
+
+html.ctb-sized #extensionTopBar > .ctb-bar-mem {
+    font-size: calc(0.8 * var(--ctb-size) * var(--mainFontSize, 15px));
+}
+
+/* a narrow bar has no room for words: the icon and the count say it */
+@media (max-width: 600px) {
+    .ctb-bar-mem .ctb-mem-text {
+        display: none;
+    }
 }
 
 .ctb-mem-count {
@@ -406,7 +425,7 @@ html.ctb-icon-sized .ctb-pill-stop {
     opacity: 0.8;
 }
 
-.ctb-mem-busy .ctb-pill-mem {
+.ctb-mem-busy .ctb-mem {
     animation: ctb-mem-blink 1.1s ease-in-out infinite; /* slop-ok: runs only while Memory Hub works */
 }
 
@@ -427,16 +446,16 @@ html.ctb-icon-sized .ctb-pill-stop {
 
 /* "เสร็จแล้ว" of the reply and a summary that starts right after: the label keeps only its
    icon and count until "เสร็จแล้ว" goes away */
-.ctb-done.ctb-mem-busy .ctb-mem-text {
+.ctb-done.ctb-mem-busy .ctb-pill-mem .ctb-mem-text {
     display: none;
 }
 
-.ctb-mem-done .ctb-pill-mem > i {
+.ctb-mem-done .ctb-mem > i {
     display: inline-block;
     animation: ctb-pop 0.3s var(--ctb-ease);
 }
 
-.ctb-mem-bad .ctb-pill-mem {
+.ctb-mem-bad .ctb-mem {
     border-color: var(--ctb-p-danger, #e5484d);
     color: var(--ctb-p-danger, #e5484d);
 }
@@ -1091,7 +1110,7 @@ html.ctb-anim-always .ctb-generating .ctb-pill-dot {
     animation: ctb-pulse 1.2s ease-in-out infinite !important; /* slop-ok: only while writing, user opted in */
 }
 
-html.ctb-anim-always .ctb-mem-busy .ctb-pill-mem {
+html.ctb-anim-always .ctb-mem-busy .ctb-mem {
     animation: ctb-mem-blink 1.1s ease-in-out infinite !important; /* slop-ok: only while Memory Hub works, user opted in */
 }
 
