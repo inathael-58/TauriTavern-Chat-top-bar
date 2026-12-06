@@ -379,6 +379,68 @@ html.ctb-icon-sized .ctb-pill-stop {
     from { opacity: 0; transform: scale(0.5); }
 }
 
+/* Memory Hub is summarizing: a blinking label next to the name ("สรุปความจำ 2/5") and the dot
+   lights up; when it ends, "จำแล้ว" pops in for a moment. */
+.ctb-pill-mem {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35em;
+    padding: 0.1em 0.6em;
+    border-radius: var(--ctb-r-pill);
+    border: 1px solid var(--ctb-accent);
+    color: var(--ctb-accent);
+    font-size: 0.8em;
+    font-weight: 600;
+    line-height: 1.4;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.ctb-pill-mem[hidden] {
+    display: none;
+}
+
+.ctb-mem-count {
+    font-variant-numeric: tabular-nums;
+    opacity: 0.8;
+}
+
+.ctb-mem-busy .ctb-pill-mem {
+    animation: ctb-mem-blink 1.1s ease-in-out infinite; /* slop-ok: runs only while Memory Hub works */
+}
+
+@keyframes ctb-mem-blink {
+    50% { opacity: 0.35; }
+}
+
+.ctb-mem-busy .ctb-pill-dot {
+    background: var(--ctb-accent);
+    opacity: 1;
+    animation: ctb-pulse 1.2s ease-in-out infinite; /* slop-ok: runs only while Memory Hub works */
+}
+
+/* the reply waits for the summary, so the label says why; the stop button stays */
+.ctb-mem-busy.ctb-generating .ctb-pill-state {
+    display: none;
+}
+
+/* "เสร็จแล้ว" of the reply and a summary that starts right after: the label keeps only its
+   icon and count until "เสร็จแล้ว" goes away */
+.ctb-done.ctb-mem-busy .ctb-mem-text {
+    display: none;
+}
+
+.ctb-mem-done .ctb-pill-mem > i {
+    display: inline-block;
+    animation: ctb-pop 0.3s var(--ctb-ease);
+}
+
+.ctb-mem-bad .ctb-pill-mem {
+    border-color: var(--ctb-p-danger, #e5484d);
+    color: var(--ctb-p-danger, #e5484d);
+}
+
 /* ------------------------------------------------------------ moving stop icons */
 
 /* The bar's stop button when it draws one of the moving looks instead of the circle */
@@ -1027,6 +1089,14 @@ body.reduced-motion :is(.ctb-shell, .ctb-pop, .ctb-preview) * {
    place and stop when the reply is done; the bounce and the panels stay still. */
 html.ctb-anim-always .ctb-generating .ctb-pill-dot {
     animation: ctb-pulse 1.2s ease-in-out infinite !important; /* slop-ok: only while writing, user opted in */
+}
+
+html.ctb-anim-always .ctb-mem-busy .ctb-pill-mem {
+    animation: ctb-mem-blink 1.1s ease-in-out infinite !important; /* slop-ok: only while Memory Hub works, user opted in */
+}
+
+html.ctb-anim-always .ctb-mem-busy .ctb-pill-dot {
+    animation: ctb-pulse 1.2s ease-in-out infinite !important; /* slop-ok: only while Memory Hub works, user opted in */
 }
 
 html.ctb-anim-always .ctb-ellipsis > span {
