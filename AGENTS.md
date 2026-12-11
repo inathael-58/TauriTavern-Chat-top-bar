@@ -1,6 +1,6 @@
 # Chat Top Bar — handoff for coding agents
 
-Repo `inathael-58/TauriTavern-Chat-top-bar` (public) · SillyTavern extension · version **1.3.3** · default branch `main` · handoff written 2026-12-09.
+Repo `inathael-58/TauriTavern-Chat-top-bar` (public) · SillyTavern extension · version **1.3.4** · default branch `main` · handoff written 2026-12-09.
 
 The README is the user guide (Thai). This file is for whoever changes the code.
 
@@ -37,6 +37,7 @@ Extension settings.
 
 ## Latest changes (newest first)
 
+- 2026-12-11 Keep Quick Reply hidden above the send box when a theme forces #qr--bar to show (1.3.4)
 - 2026-12-11 Make the bar size setting win over themes in Legacy and Full width (1.3.3)
 - 2026-12-06 Show Memory Hub's own icon on its label instead of a brain (1.3.2)
 - 2026-12-06 Show the Memory Hub label on the bar in Legacy and Full width too (1.3.1)

@@ -19,7 +19,7 @@
 
 import { installThemePalette } from './theme-palette.js';
 
-const VERSION = '1.3.3';
+const VERSION = '1.3.4';
 const MODULE = 'chatTopBar';
 const LOG = '[Chat Top Bar]';
 const BASE_URL = new URL('.', import.meta.url);
@@ -1072,6 +1072,7 @@ function absorb() {
                 if (isOurs(el) || keepMirror.has(el) || moved.has(el)) continue;
                 const m = mirrors.get(el) ?? mirror(el, sel);
                 if (!el.classList.contains('ctb-mirrored')) el.classList.add('ctb-mirrored'); // its owner reset the class
+                hideOrig(el); // its owner may have reset the style too
                 keepMirror.add(el);
                 order.push(m.clone);
             }
@@ -1114,10 +1115,26 @@ function noteMoveRound(sel) {
     return true;
 }
 
+/** Hide the real block while the panel shows its copy. Inline !important, because themes
+ *  style the bar above the send box with "#qr--bar { display: flex !important }", which outranks
+ *  any class rule: the buttons then showed in the panel and above the send box at once. */
+const hiddenDisplay = new WeakMap(); // original -> its own inline display, to give back
+function hideOrig(el) {
+    if (el.style.getPropertyValue('display') === 'none' && el.style.getPropertyPriority('display') === 'important') return;
+    if (!hiddenDisplay.has(el)) hiddenDisplay.set(el, [el.style.getPropertyValue('display'), el.style.getPropertyPriority('display')]);
+    el.style.setProperty('display', 'none', 'important');
+}
+function showOrig(el) {
+    const [value, prio] = hiddenDisplay.get(el) ?? ['', ''];
+    hiddenDisplay.delete(el);
+    if (value) el.style.setProperty('display', value, prio); else el.style.removeProperty('display');
+}
+
 function mirror(orig, sel) {
     const m = { sel, clone: null, map: null, obs: null, raf: 0 };
     mirrors.set(orig, m);
     orig.classList.add('ctb-mirrored');
+    hideOrig(orig);
     renderClone(orig, m);
     m.obs = new MutationObserver(() => {
         cancelAnimationFrame(m.raf);
@@ -1138,6 +1155,7 @@ function renderClone(orig, m) {
     })(clone, orig);
     clone.classList.remove('ctb-mirrored');
     clone.classList.add('ctb-absorbed', 'ctb-clone');
+    clone.style.removeProperty('display'); // the original's hiding (hideOrig) is not the copy's
     // The copy keeps the root id so Quick Reply's styles still apply; inner ids would be duplicates.
     for (const el of clone.querySelectorAll('[id]')) { el.dataset.ctbId = el.id; el.removeAttribute('id'); }
     // Some themes fade out, hide and switch off taps on the button rows of the bar above the send box
@@ -1165,6 +1183,7 @@ function unmirror(orig) {
     cancelAnimationFrame(m.raf);
     m.clone?.remove();
     orig.classList.remove('ctb-mirrored');
+    showOrig(orig);
 }
 
 function release(el) {
