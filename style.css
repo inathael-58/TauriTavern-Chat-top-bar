@@ -80,9 +80,47 @@ html.ctb-sized .ctb-preview-name {
     font-size: calc(var(--ctb-size) * var(--mainFontSize, 15px)) !important;
 }
 
-html.ctb-sized #extensionTopBar > #extensionTopBarChatName {
+/* Every dropdown on the bar (the chat name, the connection profile and what other extensions dock
+   into its row, like Preset Formatting's preset list) takes one size, so the rows read as one bar. */
+html.ctb-sized .ctb-shell > #extensionTopBar > #extensionTopBarChatName,
+html.ctb-sized .ctb-shell > #extensionConnectionProfiles > select {
+    font-size: calc(var(--ctb-size) * var(--mainFontSize, 15px)) !important;
     height: auto !important;
+    min-height: calc(28px * var(--ctb-size)) !important;
     max-height: none !important;
+    padding-block: calc(2px * var(--ctb-size)) !important;
+}
+
+html.ctb-sized .ctb-shell > #extensionConnectionProfiles {
+    min-height: 0 !important;
+    height: auto !important;
+    padding: calc(2px * var(--ctb-size)) calc(8px * var(--ctb-size)) calc(5px * var(--ctb-size)) !important;
+    gap: calc(6px * var(--ctb-size)) !important;
+}
+
+html.ctb-sized .ctb-shell > #extensionConnectionProfiles > #extensionConnectionProfilesStatus {
+    font-size: calc(0.85 * var(--ctb-size) * var(--mainFontSize, 15px)) !important;
+}
+
+/* Icons other extensions put on the bar or the connection row (Memory Hub's button, Preset
+   Formatting's sliders and pin) follow the icon size like the bar's own. */
+html.ctb-icon-sized .ctb-shell > #extensionConnectionProfiles > :is(i, .right_menu_button, [role="button"]):not(select),
+html.ctb-icon-sized .ctb-shell > #extensionTopBar > :is(.right_menu_button, [role="button"]):not(.ctb-btn, .ctb-mem) {
+    font-size: calc(var(--ctb-icon) * var(--mainFontSize, 15px)) !important;
+}
+
+/* Memory Hub's button (a .right_menu_button) gets the bar's button box, not the theme's own */
+html.ctb-sized .ctb-shell > #extensionTopBar > :is(.right_menu_button, [role="button"]):not(.ctb-btn, .ctb-mem) {
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    min-width: max(calc(32px * var(--ctb-size)), 1.5em) !important;
+    width: auto !important;
+    height: max(calc(32px * var(--ctb-size)), 1.5em) !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    padding: 0 !important;
+    margin: 0 !important;
 }
 
 html.ctb-sized .ctb-shell > #extensionTopBar {
