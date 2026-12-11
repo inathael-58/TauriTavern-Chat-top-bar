@@ -19,7 +19,7 @@
 
 import { installThemePalette } from './theme-palette.js';
 
-const VERSION = '1.3.4';
+const VERSION = '1.3.5';
 const MODULE = 'chatTopBar';
 const LOG = '[Chat Top Bar]';
 const BASE_URL = new URL('.', import.meta.url);
