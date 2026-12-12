@@ -19,7 +19,7 @@
 
 import { installThemePalette } from './theme-palette.js';
 
-const VERSION = '1.3.5';
+const VERSION = '1.3.6';
 const MODULE = 'chatTopBar';
 const LOG = '[Chat Top Bar]';
 const BASE_URL = new URL('.', import.meta.url);
@@ -36,6 +36,7 @@ const DEFAULTS = Object.freeze({
     blurNarrow: false,      // blur on screens under 600px too (blur over a scrolling chat is slow on phones)
     offset: 0,              // px added to the distance from the top bar (full / island)
     islandCompact: true,    // island starts as a small pill, tap to expand
+    islandRadius: 22,       // px, corner radius of the expanded island
     autoHide: true,         // hide while the user scrolls down (full / island)
     showStop: true,         // stop button in the bar while a reply is being written
     stopIcon: 'circle',     // circle | pen | cat | dots: how the stop button looks while writing
@@ -501,6 +502,8 @@ const clampPct = (v, lo, hi, def) => {
     return Number.isFinite(n) ? Math.max(lo, Math.min(hi, n)) : def;
 };
 const SIZE = { bar: [70, 150], icon: [60, 160] };
+const ISLAND_RADIUS = [0, 30];
+const islandRadiusPx = s => clampPct(s.islandRadius, ...ISLAND_RADIUS, DEFAULTS.islandRadius);
 
 function bgFor(s) {
     const pct = clampPct(s.opacity, 0, 100, 100);
@@ -516,6 +519,7 @@ function applySize() {
     const root = document.documentElement;
     root.style.setProperty('--ctb-size', String(bar));
     root.style.setProperty('--ctb-icon', String(ico));
+    root.style.setProperty('--ctb-r-island', `${islandRadiusPx(s)}px`);
     root.classList.toggle('ctb-sized', bar !== 1);
     root.classList.toggle('ctb-icon-sized', ico !== 1);
     syncPreview();
@@ -1583,6 +1587,8 @@ function renderSettings() {
             <div class="ctb-row" id="ctb_offset_row"><span>ระยะจากแถบด้านบน</span><input type="range" id="ctb_offset" min="-40" max="80" step="2"><output id="ctb_offset_val"></output></div>
             <small class="ctb-hint" id="ctb_offset_hint">ใช้กับเต็มจอและ Island เผื่อธีมที่มีลายห้อยใต้แถบด้านบน</small>
             <label class="checkbox_label" id="ctb_island_row"><input type="checkbox" id="ctb_island_compact"> Island หดเป็นเม็ดเล็ก แตะเพื่อขยาย</label>
+            <div class="ctb-row" id="ctb_island_radius_row"><span>ความโค้งมุม Island</span><input type="range" id="ctb_island_radius" min="0" max="30" step="1"><output id="ctb_island_radius_val"></output></div>
+            <small class="ctb-hint" id="ctb_island_radius_hint">ความโค้งมุมของแถบ Island ตอนขยาย (ค่าเริ่มต้น 22px) ลดลงจะดูสมดุลขึ้นเมื่อเปิดแถว connection</small>
             <label class="checkbox_label" id="ctb_mem_row"><input type="checkbox" id="ctb_mem_badge"> ป้ายกะพริบตอน Memory Hub กำลังสรุปความจำ</label>
             <small class="ctb-hint" id="ctb_mem_hint">ขึ้น สรุปความจำ 2/5 ข้างชื่อแชทบนแถบ และข้างชื่อบนเม็ด Island จบแล้วขึ้น จำแล้ว สั้น ๆ บนจอแคบเหลือแค่ไอคอนกับตัวเลข แตะป้ายเพื่อเปิดแผง Memory Hub</small>
             <label class="checkbox_label" id="ctb_autohide_row"><input type="checkbox" id="ctb_autohide"> ซ่อนแถบตอนเลื่อนลง เลื่อนขึ้นแล้วกลับมา</label>
@@ -1665,6 +1671,7 @@ function renderSettings() {
     bindCheck('ctb_blur_narrow', 'blurNarrow', applyLook);
     bindRange('ctb_offset', 'offset', v => `${v}px`, applyLook);
     bindCheck('ctb_island_compact', 'islandCompact', () => { islandOpen = false; applyLook(); });
+    bindRange('ctb_island_radius', 'islandRadius', v => `${v}px`, applyLook);
     bindCheck('ctb_autohide', 'autoHide', () => setAutoHidden(false));
     bindCheck('ctb_mem_badge', 'memBadge', syncMem);
     bindCheck('ctb_stop', 'showStop', syncStopButton);
@@ -1710,7 +1717,10 @@ function renderSettingsState() {
     root.querySelector('#ctb_offset_row').hidden = !overlay;
     root.querySelector('#ctb_offset_hint').hidden = !overlay;
     root.querySelector('#ctb_autohide_row').hidden = !overlay;
-    root.querySelector('#ctb_island_row').hidden = s.mode !== 'island';
+    const isIsland = s.mode === 'island';
+    root.querySelector('#ctb_island_row').hidden = !isIsland;
+    root.querySelector('#ctb_island_radius_row').hidden = !isIsland;
+    root.querySelector('#ctb_island_radius_hint').hidden = !isIsland;
     syncPreview();
 }
 
@@ -1722,7 +1732,9 @@ function syncPreview() {
     const s = settings();
     pv.dataset.mode = s.mode;
     pv.classList.toggle('ctb-preview-compact', s.mode === 'island' && !!s.islandCompact);
-    pv.querySelector('.ctb-preview-stage').style.setProperty('--ctb-bg', bgFor(s)); // resolved where the theme's colors are back
+    const stage = pv.querySelector('.ctb-preview-stage');
+    stage.style.setProperty('--ctb-bg', bgFor(s)); // resolved where the theme's colors are back
+    stage.style.setProperty('--ctb-r-island', `${islandRadiusPx(s)}px`);
     const name = (hasChat() && currentChatId()) || 'ชื่อแชท';
     pv.querySelector('.ctb-preview-name > span').textContent = name;
     pv.querySelector('.ctb-pill-name').textContent = (hasCharacter() && chatOwnerName()) || 'ชื่อตัวละคร';
@@ -1789,7 +1801,7 @@ async function diagnose() {
     add('top bar rect', `#top-bar ${rectOf($id('top-bar'))} · #top-settings-holder ${rectOf($id('top-settings-holder'))}`);
     add('sheld rect', rectOf($id('sheld')));
     const cs = getComputedStyle(document.documentElement);
-    add('vars', ['--ctb-top', '--ctb-h', '--ctb-offset', '--ctb-sheld-width'].map(v => `${v}=${cs.getPropertyValue(v).trim()}`).join(' '));
+    add('vars', ['--ctb-top', '--ctb-h', '--ctb-offset', '--ctb-sheld-width', '--ctb-r-island'].map(v => `${v}=${cs.getPropertyValue(v).trim()}`).join(' '));
     const c = ctx();
     add('chat', `id ${currentChatId() ?? '-'} · characterId ${typeof c.characterId}:${c.characterId} · groupId ${c.groupId ?? '-'} · hasChat ${hasChat()} · generating ${generating}`);
     add('chat list', `${chatsCache.length} for ${chatsOwner || '-'} (now ${ownerKey()}) · loading ${!!chatsLoading} · error ${chatsError || '-'} · dropdown ${chatSelect ? `${chatSelect.options.length} options, value "${chatSelect.value}", disabled ${chatSelect.disabled}` : '-'}`);
