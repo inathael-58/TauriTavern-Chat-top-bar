@@ -7,6 +7,7 @@
     /* the theme's Quote color is tuned for the chat; on the bar use the palette accent made for
        the UI background (the bar's own background) when it is there */
     --ctb-accent: var(--ctb-p-accent, var(--SmartThemeQuoteColor));
+    --ctb-warn: var(--ctb-p-warn, var(--ctb-p-danger, var(--SmartThemeQuoteColor)));
     /* actions are pills, the island 22, panels 12, controls 6 */
     --ctb-r-pill: 999px;
     --ctb-r-island: 22px;
@@ -203,11 +204,71 @@ html.ctb-sized .ctb-shell > #extensionTopBar > .ctb-btn {
     color: var(--SmartThemeBodyColor);
 }
 
+#ctb_preset_icon {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    opacity: 0.72;
+}
+
+#ctb_preset_select {
+    flex: 1 1 0;
+    width: 0;
+    min-width: 0;
+    max-width: 100%;
+    margin: 0;
+    text-overflow: ellipsis;
+}
+
+#ctb_preset_lock {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    padding: 2px 4px;
+    margin: 0;
+    border-radius: var(--ctb-r-ctl);
+    border-bottom: 2px solid transparent;
+    box-sizing: border-box;
+    transition: opacity var(--animation-duration, 0.125s) var(--ctb-ease),
+                color var(--animation-duration, 0.125s) var(--ctb-ease);
+}
+
+.ctb-preset-lock.ctb-lock-unlocked {
+    opacity: 0.45;
+    color: var(--SmartThemeBodyColor);
+}
+
+.ctb-preset-lock.ctb-lock-unlocked:hover,
+.ctb-preset-lock.ctb-lock-unlocked:focus-visible {
+    opacity: 0.85;
+}
+
+.ctb-preset-lock.ctb-lock-matched {
+    opacity: 1;
+    color: var(--ctb-accent);
+}
+
+.ctb-preset-lock.ctb-lock-matched > i {
+    transform: rotate(-20deg);
+}
+
+.ctb-preset-lock.ctb-lock-mismatch,
+.ctb-preset-lock.ctb-lock-missing {
+    opacity: 1;
+    color: var(--ctb-warn);
+    border-bottom-color: var(--ctb-warn);
+}
+
 #extensionConnectionProfilesSelect {
     flex: 1 1 0;
     width: 0;
     min-width: 0;
+    max-width: 100%;
     margin: 0;
+    text-overflow: ellipsis;
 }
 
 #extensionConnectionProfilesStatus {
@@ -219,6 +280,17 @@ html.ctb-sized .ctb-shell > #extensionTopBar > .ctb-btn {
     white-space: nowrap;
     font-size: 0.85em;
     opacity: 0.7;
+}
+
+@media (max-width: 599px) {
+    html.ctb-hide-conn-status #extensionConnectionProfiles > #extensionConnectionProfilesStatus {
+        display: none !important;
+    }
+}
+
+/* Transition dedupe: hide legacy PresetFormatting v1.6.x injected controls when Chat Top Bar owns the preset dropdown */
+html.ctb-owns-preset #extensionConnectionProfiles > :is([id^="pf_"], .pf_tb_icon, .pf_tb_sel, .pf_tb_lock, .pf_tb_wrap) {
+    display: none !important;
 }
 
 /* ------------------------------------------------------------ surfaces per look */

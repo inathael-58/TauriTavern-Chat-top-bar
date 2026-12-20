@@ -84,7 +84,7 @@
 
 - ใช้ id เดิมของ Top Info Bar (`#extensionTopBar`, `#extensionTopBarChatName`, `#extensionTopBarChatManager`, `#extensionTopBarNewChat`, `#extensionTopBarCloseChat`, `#extensionTopBarToggleConnectionProfiles`, `#extensionConnectionProfiles`, `#extensionTopBarSearchInput`) ธีมที่ทำไอคอนให้แถบเดิมใช้ต่อได้ ปุ่มที่เพิ่มใหม่คือ `#extensionTopBarSearchButton`, `#extensionTopBarQuickReply`, `#extensionTopBarStop`, `#extensionTopBarMemory` (ป้าย Memory Hub)
 - คนทำธีมเขียนแยกแต่ละรูปแบบได้จาก class บน `<body>`: `ctb-mode-legacy` · `ctb-mode-full` · `ctb-mode-island` และ `#ctbShell[data-mode="…"]`
-- **Preset Formatting** ช่องเลือก preset และหมุดล็อกยังอยู่ในแถว connection เหมือนเดิม (Preset Formatting 1.5.1 ขึ้นไปจะเกาะแถบใหม่ทันทีแม้แถบถูกสร้างใหม่ทีหลัง)
+- **Preset Formatting** ปุ่มหมุดล็อกแชทเชื่อมต่อกับ Preset Formatting อัตโนมัติ ส่วนช่องเลือก Chat Completion preset อยู่ใน Chat Top Bar โดยตรงแล้ว (ตั้งค่าแสดง/ซ่อนได้ในแผงตั้งค่า)
 - extension ที่ใส่ปุ่มลงแถบเดิม (เช่น Memory Hub) ใส่ลงแถบนี้ได้เหมือนเดิม
 - extension อื่นรู้ได้ว่าแถบพร้อมจาก event `ctb:ready` บน `document`
 - extension อื่นขึ้นป้ายบนแถบและเม็ด Island ได้แบบเดียวกับ Memory Hub: ส่ง event `memoryhub:status` บน `document` โดยมี `detail` = `{ busy, kind, label, range, done, total, last: { ok, text, at } }` (ป้ายคือ `.ctb-mem`: บนแถบ `#extensionTopBarMemory` บนเม็ด `.ctb-pill-mem` คนทำธีมเขียนต่อจาก `.ctb-mem-busy` / `.ctb-mem-done` / `.ctb-mem-bad` บน `#ctbShell` ได้)
@@ -102,6 +102,7 @@ Extensions → Chat Top Bar → **ตรวจปัญหา** แล้วก�
 
 ## ประวัติเวอร์ชัน
 
+- **1.4.0** สร้างช่องเลือก Chat Completion preset และปุ่มหมุดล็อกแชทในแถว Connection ของแถบโดยตรง (ทำงานได้แม้ไม่ติดตั้ง Preset Formatting) พร้อมตัวเลือกซ่อนข้อความ API – model บนจอแคบ (< 600px)
 - **1.3.6** เพิ่มตัวเลือกปรับความโค้งมุมของแถบ Island ตอนขยาย (0–30px, ค่าเริ่มต้น 22px) ลดความโค้งให้สมดุลขึ้นเมื่อเปิดแถว connection profile
 - **1.3.5** ปรับขนาดแถบ/ไอคอนแล้ว แถว connection profile (รวม dropdown preset ของ Preset Formatting และไอคอนของมัน) กับปุ่ม Memory Hub บนแถบ ปรับตามไปด้วย ทุกช่องเลือกบนแถบขนาดเท่ากัน
 - **1.3.4** เก็บ Quick Reply ขึ้นแถบแล้ว ปุ่มไม่ค้างแสดงเหนือช่องพิมพ์อีก (เดิมธีมที่บังคับให้แถบ Quick Reply แสดงไว้ เช่น ณ ธาราดาราดาษ ทำให้ปุ่มขึ้นทั้งบนแถบและด้านล่าง)
