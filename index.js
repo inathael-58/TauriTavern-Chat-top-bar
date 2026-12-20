@@ -19,7 +19,7 @@
 
 import { installThemePalette } from './theme-palette.js';
 
-const VERSION = '1.3.6';
+const VERSION = '1.4.0';
 const MODULE = 'chatTopBar';
 const LOG = '[Chat Top Bar]';
 const BASE_URL = new URL('.', import.meta.url);
@@ -47,6 +47,8 @@ const DEFAULTS = Object.freeze({
     qrKeepOpen: false,      // keep the panel open after pressing a button
     qrExtra: '',            // more CSS selectors to move into the panel
     showConnection: false,  // connection profile row open
+    showPresetDropdown: true,     // show Chat Completion preset dropdown in connection row
+    hideConnStatusOnNarrow: true, // hide API – model status text below 600px
 });
 
 // ---------------------------------------------------------------- basics
@@ -196,6 +198,10 @@ let shell = null;       // wrapper: rows + docked panels of other extensions
 let bar = null;         // #extensionTopBar (the button row)
 let chatSelect = null;  // #extensionTopBarChatName
 let connRow = null;     // #extensionConnectionProfiles
+let presetIcon = null;  // #ctb_preset_icon
+let presetSelect = null;// #ctb_preset_select
+let presetLock = null;  // #ctb_preset_lock
+let syncingPreset = false;
 let connSelect = null;
 let connStatus = null;
 let pill = null;        // island pill
@@ -361,17 +367,40 @@ function build() {
 
         bar.append(btn.conn, chatSelect, btn.mem, btn.search, btn.qr, btn.stop, btn.manager, btn.newChat, btn.close);
 
-        // Connection profile row: same ids and children as Top Info Bar, so Preset Formatting
-        // can put its preset dropdown in front of it.
+        // Connection profile row: owns the Chat Completion preset dropdown + optional lock pin
+        // alongside the connection profile dropdown and status text.
         connRow = document.createElement('div');
         connRow.id = 'extensionConnectionProfiles';
+
+        presetIcon = document.createElement('i');
+        presetIcon.id = 'ctb_preset_icon';
+        presetIcon.className = 'fa-solid fa-sliders ctb-preset-icon';
+        presetIcon.setAttribute('aria-hidden', 'true');
+
+        presetSelect = document.createElement('select');
+        presetSelect.id = 'ctb_preset_select';
+        presetSelect.className = 'text_pole ctb-preset-select';
+        presetSelect.title = 'เลือก Chat Completion Preset';
+        presetSelect.addEventListener('change', guard('สลับ Preset', onPresetSelectChange));
+
+        presetLock = document.createElement('div');
+        presetLock.id = 'ctb_preset_lock';
+        presetLock.className = 'right_menu_button ctb-preset-lock';
+        presetLock.setAttribute('role', 'button');
+        presetLock.tabIndex = 0;
+        presetLock.innerHTML = '<i class="fa-solid fa-thumbtack"></i>';
+        presetLock.addEventListener('click', guard('ล็อก Preset', onPresetLockClick));
+        presetLock.addEventListener('keydown', e => {
+            if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); presetLock.click(); }
+        });
+
         connSelect = document.createElement('select');
         connSelect.id = 'extensionConnectionProfilesSelect';
         connSelect.title = 'สลับ connection profile';
         connSelect.addEventListener('change', guard('สลับ connection profile', () => switchProfile(connSelect.value)));
         connStatus = document.createElement('div');
         connStatus.id = 'extensionConnectionProfilesStatus';
-        connRow.append(connSelect, connStatus);
+        connRow.append(presetIcon, presetSelect, presetLock, connSelect, connStatus);
 
         pill = document.createElement('div');
         pill.id = 'ctbPill';
@@ -456,11 +485,12 @@ function build() {
 function teardown() {
     releaseAbsorbed();
     shell?.remove(); qrPanel?.remove(); searchPanel?.remove();
-    shell = bar = chatSelect = connRow = connSelect = connStatus = pill = null;
+    shell = bar = chatSelect = connRow = presetIcon = presetSelect = presetLock = connSelect = connStatus = pill = null;
     qrPanel = qrBody = searchPanel = searchInput = searchResults = null;
     openPanel = null;
     built = false;
     document.body.classList.remove('ctb-overlay', 'ctb-mode-legacy', 'ctb-mode-full', 'ctb-mode-island', 'ctb-island-open');
+    document.documentElement.classList.remove('ctb-owns-preset', 'ctb-hide-conn-status');
 }
 
 // ---------------------------------------------------------------- placement and look
@@ -528,8 +558,10 @@ function applySize() {
 function applyLook() {
     applySize();
     applyMotion();
-    if (!shell) return;
     const s = settings();
+    document.documentElement.classList.toggle('ctb-owns-preset', !!s.showPresetDropdown);
+    document.documentElement.classList.toggle('ctb-hide-conn-status', !!s.hideConnStatusOnNarrow);
+    if (!shell) return;
     const st = shell.style;
     st.setProperty('--ctb-bg', bgFor(s));
     const narrow = matchMedia(NARROW).matches;
@@ -919,6 +951,7 @@ function syncConnection() {
     connStatus.textContent = status;
     connStatus.title = status;
     connRow.classList.toggle('ctb-no-status', !status);
+    syncPresetDropdown();
 }
 
 async function switchProfile(id) {
@@ -930,6 +963,123 @@ async function switchProfile(id) {
     }
     const p = ctx().extensionSettings.connectionManager?.profiles?.find(x => x.id === id);
     await ctx().executeSlashCommandsWithOptions?.(`/profile ${p ? p.name : '<None>'}`, { showOutput: false });
+}
+
+// ---------------------------------------------------------------- native preset dropdown & lock pin
+
+function isChatCompletionMode() {
+    const api = ctx().mainApi ?? $id('main_api')?.value;
+    return api === 'openai';
+}
+
+function getOpenAiPresetManager() {
+    try { return ctx().getPresetManager?.('openai') ?? null; } catch { return null; }
+}
+
+function syncPresetDropdown() {
+    if (!presetSelect || !presetIcon || !presetLock) return;
+    const s = settings();
+    const pm = getOpenAiPresetManager();
+    const visible = !!s.showPresetDropdown && isChatCompletionMode() && !!pm;
+    presetIcon.hidden = !visible;
+    presetSelect.hidden = !visible;
+    if (!visible) {
+        presetLock.hidden = true;
+        return;
+    }
+    const presets = Array.isArray(pm.getAllPresets?.()) ? pm.getAllPresets() : [];
+    const cur = pm.getSelectedPresetName?.() ?? '';
+    if (document.activeElement !== presetSelect) {
+        const same = presetSelect.options.length === presets.length && presets.every((name, idx) => presetSelect.options[idx]?.value === name);
+        if (!same) {
+            const frag = document.createDocumentFragment();
+            for (const name of presets) frag.append(new Option(name, name));
+            presetSelect.replaceChildren(frag);
+        }
+    }
+    syncingPreset = true;
+    try {
+        if (cur && ![...presetSelect.options].some(o => o.value === cur)) {
+            presetSelect.append(new Option(cur, cur));
+        }
+        presetSelect.value = cur;
+    } finally {
+        syncingPreset = false;
+    }
+    syncPresetLockUi(pm, cur);
+}
+
+async function onPresetSelectChange() {
+    if (syncingPreset || !presetSelect) return;
+    const pm = getOpenAiPresetManager();
+    if (!pm) return;
+    const name = presetSelect.value;
+    const val = pm.findPreset?.(name);
+    if (val === undefined || val === null) return;
+    syncingPreset = true;
+    try {
+        await pm.selectPreset?.(val);
+    } finally {
+        syncingPreset = false;
+    }
+    syncPresetLockUi();
+}
+
+function syncPresetLockUi(pmArg = null, curArg = null) {
+    if (!presetLock) return;
+    const s = settings();
+    const pf = globalThis.PresetFormatting;
+    const pm = pmArg ?? getOpenAiPresetManager();
+    const showBase = !!s.showPresetDropdown && isChatCompletionMode() && !!pm && typeof pf?.getChatLock === 'function';
+    if (!showBase) {
+        presetLock.hidden = true;
+        return;
+    }
+    let state = 'unlocked';
+    let locked = '';
+    let cur = curArg ?? pm.getSelectedPresetName?.() ?? '';
+    if (typeof pf.getChatLockState === 'function') {
+        const st = pf.getChatLockState();
+        if (!st || st.enabled === false || st.state === 'off') {
+            presetLock.hidden = true;
+            return;
+        }
+        state = st.state || 'unlocked';
+        locked = st.lockedPreset || '';
+        if (st.currentPreset !== undefined) cur = st.currentPreset;
+    } else {
+        locked = pf.getChatLock() || '';
+        if (!locked) state = 'unlocked';
+        else if (locked === cur) state = 'matched';
+        else if (pm.findPreset?.(locked) == null) state = 'missing';
+        else state = 'mismatch';
+    }
+    presetLock.hidden = false;
+    presetLock.classList.remove('ctb-lock-unlocked', 'ctb-lock-matched', 'ctb-lock-mismatch', 'ctb-lock-missing');
+    presetLock.classList.add(`ctb-lock-${state}`);
+
+    let tip = '';
+    if (state === 'unlocked') tip = `แชทนี้ยังไม่ล็อก preset · แตะเพื่อล็อกเป็น “${cur}”`;
+    else if (state === 'matched') tip = `ล็อกแชทนี้ไว้กับ “${locked}” · แตะเพื่อปลดล็อก`;
+    else if (state === 'missing') tip = `แชทนี้ล็อกไว้กับ “${locked}” (หา preset ไม่พบ) · แตะเพื่อเปลี่ยนล็อกเป็น “${cur}”`;
+    else tip = `แชทนี้ล็อกไว้กับ “${locked}” (ตอนนี้ใช้ “${cur}”) · แตะเพื่อเปลี่ยนล็อกเป็น “${cur}”`;
+    presetLock.title = tip;
+    presetLock.setAttribute('aria-label', tip);
+}
+
+async function onPresetLockClick() {
+    const pf = globalThis.PresetFormatting;
+    if (!pf) return;
+    if (typeof pf.toggleChatLock === 'function') {
+        await pf.toggleChatLock();
+    } else {
+        const pm = getOpenAiPresetManager();
+        const cur = pm?.getSelectedPresetName?.() ?? '';
+        const locked = pf.getChatLock?.() || '';
+        if (locked && locked === cur) pf.setChatLock?.('');
+        else if (cur) pf.setChatLock?.(cur);
+    }
+    syncPresetLockUi();
 }
 
 // ---------------------------------------------------------------- panels (Quick Reply, search)
@@ -1607,6 +1757,11 @@ function renderSettings() {
             <small class="ctb-hint ctb-motion-note" id="ctb_motion_note" hidden>ตอนนี้เปิดลดการเคลื่อนไหวอยู่ (ใน SillyTavern ที่ User Settings หรือในตั้งค่าของเครื่อง) ไอคอนจึงนิ่ง ติ๊กช่องด้านบนถ้าอยากให้ขยับ ส่วนอื่นของแถบยังนิ่งเหมือนเดิม</small>
             </div>
 
+            <div class="ctb-set-title">แถว Connection &amp; Preset</div>
+            <label class="checkbox_label"><input type="checkbox" id="ctb_show_preset"> แสดงช่องเลือก Preset ในแถว Connection</label>
+            <small class="ctb-hint">สลับ Chat Completion preset ได้ตรงจากแถบด้านบน และแสดงปุ่มหมุดล็อกแชทเมื่อติดตั้ง Preset Formatting</small>
+            <label class="checkbox_label"><input type="checkbox" id="ctb_hide_conn_status"> ซ่อนข้อความ API – model บนจอแคบ (ต่ำกว่า 600px)</label>
+
             <div class="ctb-set-title">Quick Reply</div>
             <label class="checkbox_label"><input type="checkbox" id="ctb_qr_move"> ย้ายปุ่ม Quick Reply ขึ้นมาไว้ในปุ่มสายฟ้าบนแถบ</label>
             <label class="checkbox_label"><input type="checkbox" id="ctb_qr_keep"> กดปุ่มแล้วเปิดแผงค้างไว้</label>
@@ -1684,6 +1839,8 @@ function renderSettings() {
     });
     bindCheck('ctb_motion_always', 'motionAlways', applyMotion);
     bindCheck('ctb_stop_badge', 'stopBadge', applyMotion);
+    bindCheck('ctb_show_preset', 'showPresetDropdown', () => { applyLook(); syncPresetDropdown(); measure(); });
+    bindCheck('ctb_hide_conn_status', 'hideConnStatusOnNarrow', () => { applyLook(); measure(); });
     bindCheck('ctb_qr_move', 'qrMove', absorb);
     bindCheck('ctb_qr_keep', 'qrKeepOpen');
     const extra = q('ctb_qr_extra');
@@ -1916,7 +2073,12 @@ function watch() {
     }
     for (const n of ['MESSAGE_SENT', 'MESSAGE_RECEIVED', 'MESSAGE_SWIPED', 'MORE_MESSAGES_LOADED']) on(n, quiet);
     for (const n of ['CONNECTION_PROFILE_LOADED', 'SETTINGS_UPDATED', 'MAIN_API_CHANGED', 'CHATCOMPLETION_MODEL_CHANGED']) on(n, () => setTimeout(syncConnection, 50));
+    for (const n of ['OAI_PRESET_CHANGED_AFTER', 'PRESET_RENAMED', 'PRESET_DELETED']) on(n, () => setTimeout(syncPresetDropdown, 50));
     on('APP_READY', () => { checkConflict(); refreshAll(); bindChatScroll(); renameChatHistory(); });
+
+    const mainApiEl = $id('main_api');
+    if (mainApiEl) mainApiEl.addEventListener('change', () => setTimeout(syncPresetDropdown, 50));
+    document.addEventListener('pf:lock-changed', () => syncPresetLockUi());
 
     // Generation state: SillyTavern shows #mes_stop while a reply is being written.
     const stop = $id('mes_stop');

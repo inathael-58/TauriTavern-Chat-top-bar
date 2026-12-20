@@ -1,12 +1,12 @@
 # Chat Top Bar — handoff for coding agents
 
-Repo `inathael-58/TauriTavern-Chat-top-bar` (public) · SillyTavern extension · version **1.3.6** · default branch `main` · handoff written 2026-12-09.
+Repo `inathael-58/TauriTavern-Chat-top-bar` (public) · SillyTavern extension · version **1.4.0** · default branch `main` · handoff written 2026-12-09.
 
 The README is the user guide (Thai). This file is for whoever changes the code.
 
 ## What it does
 
-Redesigned chat top bar for TauriTavern (also runs on SillyTavern), replacing the 'Top Info Bar' extension: chat-name dropdown, search, Quick Reply, Chat Manager, new/close chat; 'Island' style that animates while writing.
+Redesigned chat top bar for TauriTavern (also runs on SillyTavern), replacing the 'Top Info Bar' extension: chat-name dropdown, search, Quick Reply, Chat Manager, new/close chat; 'Island' style that animates while writing; native Chat Completion preset dropdown and optional lock pin in the connection row.
 
 ## Where its data lives
 
@@ -14,14 +14,14 @@ Extension settings.
 
 ## Talks to
 
-`globalThis.ChatTopBar`. Dispatches `ctb:ready` (Preset Formatting docks its dropdown). Shows a Memory Hub label from `memoryhub:status`. Slash `/ctb-debug`.
+`globalThis.ChatTopBar`. Dispatches `ctb:ready`. Reads `globalThis.PresetFormatting` (`getChatLockState`/`getChatLock`/`toggleChatLock`) and listens to `pf:lock-changed` for the lock pin. Shows a Memory Hub label from `memoryhub:status`. Slash `/ctb-debug`.
 
 ## Files
 
 - `README.md` (117 lines) — User guide (Thai).
-- `index.js` (1975 lines) — Chat Top Bar — a redesigned chat top bar for TauriTavern (also runs on SillyTavern). Replaces the "Top Info Bar" extension and keeps its element ids, so themes that draw…
+- `index.js` — Chat Top Bar — a redesigned chat top bar for TauriTavern (also runs on SillyTavern). Replaces the "Top Info Bar" extension and keeps its element ids, so themes that draw…
 - `manifest.json` (13 lines) — ST extension manifest.
-- `style.css` (1178 lines) — Chat Top Bar — follows the active SillyTavern theme through its variables. The bar floats over the chat, so it keeps the theme's own (possibly translucent) colors. The…
+- `style.css` — Chat Top Bar — follows the active SillyTavern theme through its variables. The bar floats over the chat, so it keeps the theme's own (possibly translucent) colors. The…
 - `theme-palette.js` (247 lines) — Shared file (same in every repo). Copy whole; never edit here only.
 
 ## Build, test, release
@@ -37,6 +37,7 @@ Extension settings.
 
 ## Latest changes (newest first)
 
+- 2026-12-20 Add native preset dropdown and lock pin to the connection row (1.4.0)
 - 2026-12-12 Add adjustable corner radius (0–30px) for expanded Island mode (1.3.6)
 - 2026-12-11 Size the connection row, docked dropdowns and Memory Hub's button with the bar (1.3.5)
 - 2026-12-11 Keep Quick Reply hidden above the send box when a theme forces #qr--bar to show (1.3.4)
