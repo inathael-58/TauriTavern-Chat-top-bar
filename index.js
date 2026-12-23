@@ -17,13 +17,14 @@
  * - A blinking label on the bar and the island while Memory Hub summarizes ('memoryhub:status').
  */
 
+import { elName, fixedBreakers } from './layout-diagnostics.js';
 import { installThemePalette } from './theme-palette.js';
 
 const VERSION = '1.4.0';
 const MODULE = 'chatTopBar';
 const LOG = '[Chat Top Bar]';
 const BASE_URL = new URL('.', import.meta.url);
-const FILES = ['index.js', 'style.css', 'theme-palette.js', 'manifest.json'];
+const FILES = ['index.js', 'layout-diagnostics.js', 'style.css', 'theme-palette.js', 'manifest.json'];
 const NARROW = '(max-width: 600px)';
 
 const DEFAULTS = Object.freeze({
@@ -1905,11 +1906,6 @@ function syncPreview() {
 
 // ---------------------------------------------------------------- diagnostics
 
-function elName(el) {
-    if (!el) return 'null';
-    const cls = typeof el.className === 'string' && el.className.trim() ? '.' + el.className.trim().split(/\s+/).slice(0, 3).join('.') : '';
-    return `${el.tagName?.toLowerCase()}${el.id ? '#' + el.id : ''}${cls}`;
-}
 /** "div#qr--bar x3 | div.foo" — repeats counted instead of listed. */
 function countNames(els) {
     const counts = new Map();
@@ -1917,18 +1913,6 @@ function countNames(els) {
     return [...counts].map(([n, c]) => (c > 1 ? `${n} x${c}` : n)).join(' | ');
 }
 const rectOf = el => { if (!el) return '-'; const r = el.getBoundingClientRect(); return `${Math.round(r.left)},${Math.round(r.top)} ${Math.round(r.width)}x${Math.round(r.height)}`; };
-
-function fixedBreakers(el) {
-    const out = [];
-    for (let n = el?.parentElement; n; n = n.parentElement) {
-        const cs = getComputedStyle(n);
-        const bad = ['transform', 'perspective', 'filter', 'backdropFilter', 'contain', 'willChange']
-            .filter(k => cs[k] && !['none', 'normal', 'auto', ''].includes(cs[k]))
-            .map(k => `${k}:${cs[k]}`);
-        if (bad.length) out.push(`${elName(n)} {${bad.join('; ')}}`);
-    }
-    return out;
-}
 
 async function remoteVersion() {
     try {
@@ -1973,7 +1957,7 @@ async function diagnose() {
     add('loop selectors', [...loopSels].join(', ') || '-');
     add('quick reply buttons', qrCount());
     add('docked by others', [...(bar?.children ?? [])].filter(el => !Object.values(btn).includes(el) && el !== chatSelect).map(elName).join(' | ') || '-');
-    const br = fixedBreakers(shell);
+    const br = fixedBreakers(shell, getComputedStyle, { includeHidden: false });
     add('fixed breakers', br.length ? br.join(' | ') : 'none');
     // open the Quick Reply panel briefly and measure what was moved into it
     if (built && !btn.qr.hidden) {
