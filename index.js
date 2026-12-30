@@ -26,9 +26,11 @@ const LOG = '[Chat Top Bar]';
 const BASE_URL = new URL('.', import.meta.url);
 const FILES = ['index.js', 'layout-diagnostics.js', 'style.css', 'theme-palette.js', 'manifest.json'];
 const NARROW = '(max-width: 600px)';
+const GLASS_DEFAULTS = Object.freeze({ opacity: 65, blur: 12, blurTheme: false, blurNarrow: true });
 
 const DEFAULTS = Object.freeze({
     mode: 'legacy',         // legacy | full | island
+    surfacePreset: 'theme', // theme | glass, independent of the bar layout
     opacity: 100,           // % of the theme's own UI background alpha
     barSize: 100,           // % of the bar's height and button size
     iconSize: 100,          // % of the icon size
@@ -536,9 +538,26 @@ const SIZE = { bar: [70, 150], icon: [60, 160] };
 const ISLAND_RADIUS = [0, 30];
 const islandRadiusPx = s => clampPct(s.islandRadius, ...ISLAND_RADIUS, DEFAULTS.islandRadius);
 
-function bgFor(s) {
-    const pct = clampPct(s.opacity, 0, 100, 100);
-    return pct >= 100 ? 'var(--SmartThemeBlurTintColor)' : `color-mix(in srgb, var(--SmartThemeBlurTintColor) ${pct}%, transparent)`;
+function surfaceSettings(s) {
+    if (s.surfacePreset !== 'glass') return s;
+    return s.glassLook ??= { ...GLASS_DEFAULTS };
+}
+
+function applySurface(el, s) {
+    const glass = s.surfacePreset === 'glass';
+    const look = surfaceSettings(s);
+    const defaults = glass ? GLASS_DEFAULTS : DEFAULTS;
+    const pct = clampPct(look.opacity, 0, 100, defaults.opacity);
+    const px = clampPct(look.blur, 0, 30, defaults.blur);
+    const blur = matchMedia(NARROW).matches && !look.blurNarrow ? 'none'
+        : look.blurTheme ? 'blur(var(--SmartThemeBlurStrength))'
+            : px > 0 ? `blur(${px}px)` : 'none';
+    // Resolve the theme color on the surface, so CSS theme changes also update the preview.
+    el.classList.toggle('ctb-glass', glass);
+    el.style.setProperty('--ctb-glass-alpha', glass ? `${pct}%` : '');
+    el.style.setProperty('--ctb-theme-bg', !glass && pct < 100
+        ? `color-mix(in srgb, var(--SmartThemeBlurTintColor) ${pct}%, transparent)` : '');
+    el.style.setProperty('--ctb-blur-value', blur);
 }
 
 /** Bar and icon size live on <html>, so the bar and the preview in the settings follow them alike.
@@ -563,12 +582,7 @@ function applyLook() {
     document.documentElement.classList.toggle('ctb-owns-preset', !!s.showPresetDropdown);
     document.documentElement.classList.toggle('ctb-hide-conn-status', !!s.hideConnStatusOnNarrow);
     if (!shell) return;
-    const st = shell.style;
-    st.setProperty('--ctb-bg', bgFor(s));
-    const narrow = matchMedia(NARROW).matches;
-    let blur = 'none';
-    if (!narrow || s.blurNarrow) blur = s.blurTheme ? 'blur(var(--SmartThemeBlurStrength))' : (Number(s.blur) > 0 ? `blur(${Number(s.blur)}px)` : 'none');
-    st.setProperty('--ctb-blur', blur);
+    applySurface(shell, s);
     document.documentElement.style.setProperty('--ctb-offset', `${Number(s.offset) || 0}px`);
     setIslandOpen(islandOpen);
     syncStopButton();
@@ -1730,11 +1744,17 @@ function renderSettings() {
             <div class="ctb-row"><span>ขนาดไอคอน</span><input type="range" id="ctb_icon_size" min="60" max="160" step="5"><output id="ctb_icon_size_val"></output></div>
             <div class="ctb-buttons"><div id="ctb_size_reset" class="menu_button"><i class="fa-solid fa-arrow-rotate-left"></i> ขนาดเดิม</div></div>
             <small class="ctb-hint">เลื่อนแล้วดูที่ตัวอย่างด้านบนได้เลย แถบจริงก็เปลี่ยนพร้อมกัน ไม่ต้องปิดหน้านี้ ขนาดแถบปรับความสูง ระยะ และตัวหนังสือชื่อแชท ขนาดไอคอนปรับเฉพาะไอคอน</small>
+            <label class="ctb-row"><span>พื้นหลังแถบ</span>
+                <select id="ctb_surface_preset">
+                    <option value="theme">แบบเดิมตามธีม</option>
+                    <option value="glass">กระจกฝ้าแบบ Cadence</option>
+                </select>
+            </label>
             <div class="ctb-row"><span>ความทึบพื้นหลัง</span><input type="range" id="ctb_opacity" min="0" max="100" step="5"><output id="ctb_opacity_val"></output></div>
             <label class="checkbox_label"><input type="checkbox" id="ctb_blur_theme"> เบลอตามค่าของธีม</label>
             <div class="ctb-row" id="ctb_blur_row"><span>เบลอ</span><input type="range" id="ctb_blur" min="0" max="30" step="1"><output id="ctb_blur_val"></output></div>
             <label class="checkbox_label"><input type="checkbox" id="ctb_blur_narrow"> เบลอบนจอแคบด้วย</label>
-            <small class="ctb-hint">เบลอทับแชทที่กำลังเลื่อนทำให้มือถือหลายรุ่นหน่วง จึงปิดเบลอบนจอกว้างไม่ถึง 600px ไว้ก่อน</small>
+            <small class="ctb-hint">ถ้าเลื่อนแชทแล้วหน่วง ปิดเบลอบนจอแคบได้ที่นี่ (600px หรือน้อยกว่า)</small>
             <div class="ctb-row" id="ctb_offset_row"><span>ระยะจากแถบด้านบน</span><input type="range" id="ctb_offset" min="-40" max="80" step="2"><output id="ctb_offset_val"></output></div>
             <small class="ctb-hint" id="ctb_offset_hint">ใช้กับเต็มจอและ Island เผื่อธีมที่มีลายห้อยใต้แถบด้านบน</small>
             <label class="checkbox_label" id="ctb_island_row"><input type="checkbox" id="ctb_island_compact"> Island หดเป็นเม็ดเล็ก แตะเพื่อขยาย</label>
@@ -1786,16 +1806,22 @@ function renderSettings() {
 
     const s = settings();
     const q = id => div.querySelector(`#${id}`);
-    const bindCheck = (id, key, after) => {
+    const bindCheck = (id, key, after, source = () => s) => {
         const el = q(id);
-        el.checked = !!s[key];
-        el.addEventListener('change', () => { s[key] = el.checked; save(); after?.(); renderSettingsState(); });
+        const sync = () => { el.checked = !!source()[key]; };
+        sync();
+        el.addEventListener('change', () => { source()[key] = el.checked; save(); after?.(); renderSettingsState(); });
+        return sync;
     };
-    const bindRange = (id, key, fmt, after) => {
+    const bindRange = (id, key, fmt, after, source = () => s) => {
         const el = q(id), out = q(`${id}_val`);
-        el.value = s[key];
-        out.textContent = fmt(s[key]);
-        el.addEventListener('input', () => { s[key] = Number(el.value); out.textContent = fmt(s[key]); save(); after?.(); });
+        const sync = () => {
+            el.value = source()[key];
+            out.textContent = fmt(el.value);
+        };
+        sync();
+        el.addEventListener('input', () => { source()[key] = Number(el.value); out.textContent = fmt(el.value); save(); after?.(); });
+        return sync;
     };
 
     q('ctb_mode').value = s.mode;
@@ -1821,10 +1847,22 @@ function renderSettings() {
         save();
         applyLook();
     });
-    bindRange('ctb_opacity', 'opacity', v => `${v}%`, applyLook);
-    bindCheck('ctb_blur_theme', 'blurTheme', applyLook);
-    bindRange('ctb_blur', 'blur', v => `${v}px`, applyLook);
-    bindCheck('ctb_blur_narrow', 'blurNarrow', applyLook);
+    const preset = q('ctb_surface_preset');
+    preset.value = s.surfacePreset === 'glass' ? 'glass' : 'theme';
+    const look = () => surfaceSettings(s);
+    const syncSurfaceControls = [
+        bindRange('ctb_opacity', 'opacity', v => `${v}%`, applyLook, look),
+        bindCheck('ctb_blur_theme', 'blurTheme', applyLook, look),
+        bindRange('ctb_blur', 'blur', v => `${v}px`, applyLook, look),
+        bindCheck('ctb_blur_narrow', 'blurNarrow', applyLook, look),
+    ];
+    preset.addEventListener('change', () => {
+        s.surfacePreset = preset.value;
+        syncSurfaceControls.forEach(sync => sync());
+        save();
+        applyLook();
+        renderSettingsState();
+    });
     bindRange('ctb_offset', 'offset', v => `${v}px`, applyLook);
     bindCheck('ctb_island_compact', 'islandCompact', () => { islandOpen = false; applyLook(); });
     bindRange('ctb_island_radius', 'islandRadius', v => `${v}px`, applyLook);
@@ -1870,7 +1908,7 @@ function renderSettingsState() {
     if (!root) return;
     const s = settings();
     root.querySelector('#ctb_conflict').hidden = !conflict;
-    root.querySelector('#ctb_blur_row').hidden = !!s.blurTheme;
+    root.querySelector('#ctb_blur_row').hidden = !!surfaceSettings(s).blurTheme;
     const overlay = s.mode !== 'legacy';
     root.querySelector('#ctb_offset_row').hidden = !overlay;
     root.querySelector('#ctb_offset_hint').hidden = !overlay;
@@ -1882,8 +1920,7 @@ function renderSettingsState() {
     syncPreview();
 }
 
-/** The preview in the settings: on a phone the settings cover the bar, so the sizes, look and
- *  opacity show here as they change. */
+/** On a phone the settings cover the bar, so mirror the active surface and sizing here. */
 function syncPreview() {
     const pv = $id('ctb_preview');
     if (!pv) return;
@@ -1891,7 +1928,7 @@ function syncPreview() {
     pv.dataset.mode = s.mode;
     pv.classList.toggle('ctb-preview-compact', s.mode === 'island' && !!s.islandCompact);
     const stage = pv.querySelector('.ctb-preview-stage');
-    stage.style.setProperty('--ctb-bg', bgFor(s)); // resolved where the theme's colors are back
+    applySurface(stage, s);
     stage.style.setProperty('--ctb-r-island', `${islandRadiusPx(s)}px`);
     const name = (hasChat() && currentChatId()) || 'ชื่อแชท';
     pv.querySelector('.ctb-preview-name > span').textContent = name;
