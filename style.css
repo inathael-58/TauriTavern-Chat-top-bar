@@ -43,7 +43,7 @@
     box-sizing: border-box;
     padding: calc(3px * var(--ctb-size)) calc(6px * var(--ctb-size));
     min-height: calc(40px * var(--ctb-size));
-    color: var(--SmartThemeBodyColor);
+    color: var(--ctb-surface-fg, var(--SmartThemeBodyColor));
 }
 
 #extensionTopBar > .ctb-btn,
@@ -201,7 +201,7 @@ html.ctb-sized .ctb-shell > #extensionTopBar > .ctb-btn {
     width: 100%;
     box-sizing: border-box;
     padding: 2px 8px 5px;
-    color: var(--SmartThemeBodyColor);
+    color: var(--ctb-surface-fg, var(--SmartThemeBodyColor));
 }
 
 #ctb_preset_icon {
@@ -295,10 +295,45 @@ html.ctb-owns-preset #extensionConnectionProfiles > :is([id^="pf_"], .pf_tb_icon
 
 /* ------------------------------------------------------------ surfaces per look */
 
+.ctb-shell,
+.ctb-preview-stage {
+    --ctb-bg: var(--ctb-theme-bg, var(--SmartThemeBlurTintColor));
+    --ctb-blur: var(--ctb-blur-value, blur(var(--SmartThemeBlurStrength)));
+}
+
+:is(.ctb-shell, .ctb-preview-stage).ctb-glass {
+    --ctb-bg: var(--ctb-p-surface2, Canvas);
+    --ctb-blur: none;
+    --ctb-surface-fg: var(--ctb-p-fg, CanvasText);
+}
+
+@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) and (color: rgb(from red r g b / 65%)) {
+    :is(.ctb-shell, .ctb-preview-stage).ctb-glass {
+        /* Replace the theme alpha, including when the tint is already translucent. */
+        --ctb-bg: rgb(from var(--SmartThemeBlurTintColor) r g b / var(--ctb-glass-alpha));
+        --ctb-blur: var(--ctb-blur-value);
+        --ctb-surface-fg: var(--SmartThemeBodyColor);
+    }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+    :is(.ctb-shell, .ctb-preview-stage).ctb-glass {
+        --ctb-bg: var(--ctb-p-surface2, Canvas);
+        --ctb-blur: none;
+        --ctb-surface-fg: var(--ctb-p-fg, CanvasText);
+    }
+}
+
 .ctb-shell {
-    --ctb-bg: var(--SmartThemeBlurTintColor);
-    --ctb-blur: blur(var(--SmartThemeBlurStrength));
     box-sizing: border-box;
+}
+
+.ctb-shell[data-mode="legacy"] > :is(#extensionTopBar, #extensionConnectionProfiles),
+.ctb-shell:is([data-mode="full"], [data-mode="island"]),
+.ctb-preview-stage > :is(.ctb-preview-bar, .ctb-preview-island) {
+    background-color: var(--ctb-bg);
+    -webkit-backdrop-filter: var(--ctb-blur); /* slop-ok: adjustable blur on the single bar surface */
+    backdrop-filter: var(--ctb-blur); /* slop-ok: adjustable blur on the single bar surface */
 }
 
 /* Legacy: in the chat column like the old bar. Top corners round, bottom corners square. */
@@ -307,13 +342,6 @@ html.ctb-owns-preset #extensionConnectionProfiles > :is([id^="pf_"], .pf_tb_icon
     width: 100%;
     flex: 0 0 auto;
     z-index: 2;
-}
-
-.ctb-shell[data-mode="legacy"] > #extensionTopBar,
-.ctb-shell[data-mode="legacy"] > #extensionConnectionProfiles {
-    background-color: var(--ctb-bg);
-    -webkit-backdrop-filter: var(--ctb-blur); /* slop-ok: the user asked for adjustable blur; follows the theme by default */
-    backdrop-filter: var(--ctb-blur); /* slop-ok: the user asked for adjustable blur; follows the theme by default */
 }
 
 .ctb-shell[data-mode="legacy"] > #extensionTopBar {
@@ -331,9 +359,6 @@ html.ctb-owns-preset #extensionConnectionProfiles > :is([id^="pf_"], .pf_tb_icon
     position: fixed;
     top: var(--ctb-gap-top);
     z-index: 35;
-    background-color: var(--ctb-bg);
-    -webkit-backdrop-filter: var(--ctb-blur); /* slop-ok: the user asked for adjustable blur; follows the theme by default */
-    backdrop-filter: var(--ctb-blur); /* slop-ok: the user asked for adjustable blur; follows the theme by default */
     transition: transform var(--animation-duration, 0.125s) var(--ctb-ease),
                 opacity var(--animation-duration, 0.125s) var(--ctb-ease);
 }
@@ -400,7 +425,7 @@ body.ctb-overlay #chat {
     height: calc(34px * var(--ctb-size));
     padding: 0 calc(14px * var(--ctb-size));
     cursor: pointer;
-    color: var(--SmartThemeBodyColor);
+    color: var(--ctb-surface-fg, var(--SmartThemeBodyColor));
     min-width: 0;
 }
 
@@ -1133,11 +1158,14 @@ html.ctb-pal .ctb-settings .ctb-preview-stage {
     align-items: center;
     gap: 6px;
     min-width: 0;
+    /* A detail behind the preview surfaces makes small blur changes visible. */
+    background-image: repeating-linear-gradient(120deg,
+        var(--ctb-p-surface2) 0 9px, var(--ctb-p-line) 9px 11px,
+        var(--ctb-p-surface) 11px 20px, var(--ctb-p-accent-soft) 20px 25px);
 }
 
 /* The bar draws with the theme's own colors, like the real one */
 .ctb-preview-bar {
-    background-color: var(--ctb-bg, var(--SmartThemeBlurTintColor));
     border: 1px solid var(--SmartThemeBorderColor);
     overflow: hidden;
 }
@@ -1204,8 +1232,7 @@ html.ctb-pal .ctb-settings .ctb-preview-stage {
     box-sizing: border-box;
     border-radius: var(--ctb-r-pill);
     border: 1px solid var(--SmartThemeBorderColor);
-    background-color: var(--ctb-bg, var(--SmartThemeBlurTintColor));
-    color: var(--SmartThemeBodyColor);
+    color: var(--ctb-surface-fg, var(--SmartThemeBodyColor));
 }
 
 .ctb-preview.ctb-preview-compact .ctb-preview-island {
