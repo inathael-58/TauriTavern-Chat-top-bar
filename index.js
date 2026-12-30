@@ -20,12 +20,14 @@
 import { elName, fixedBreakers } from './layout-diagnostics.js';
 import { installThemePalette } from './theme-palette.js';
 
-const VERSION = '1.4.0';
+const VERSION = '1.5.0';
 const MODULE = 'chatTopBar';
 const LOG = '[Chat Top Bar]';
 const BASE_URL = new URL('.', import.meta.url);
 const FILES = ['index.js', 'layout-diagnostics.js', 'style.css', 'theme-palette.js', 'manifest.json'];
 const NARROW = '(max-width: 600px)';
+const reduceTransparency = matchMedia('(prefers-reduced-transparency: reduce)');
+const supportsBlur = CSS.supports('backdrop-filter', 'blur(1px)') || CSS.supports('-webkit-backdrop-filter', 'blur(1px)');
 const GLASS_DEFAULTS = Object.freeze({ opacity: 65, blur: 12, blurTheme: false, blurNarrow: true });
 
 const DEFAULTS = Object.freeze({
@@ -541,6 +543,16 @@ const islandRadiusPx = s => clampPct(s.islandRadius, ...ISLAND_RADIUS, DEFAULTS.
 function surfaceSettings(s) {
     if (s.surfacePreset !== 'glass') return s;
     return s.glassLook ??= { ...GLASS_DEFAULTS };
+}
+
+function blurHint(s) {
+    const look = surfaceSettings(s);
+    if (!supportsBlur) return 'อุปกรณ์นี้ไม่รองรับการเบลอพื้นหลัง';
+    if (s.surfacePreset === 'glass' && reduceTransparency.matches) return 'ระบบเปิดลดความโปร่งใสอยู่ จึงใช้พื้นทึบแทนกระจกฝ้า';
+    if (matchMedia(NARROW).matches && !look.blurNarrow) return 'จอแคบปิดเบลออยู่ เลื่อนแถบความเบลอเพื่อเปิด';
+    if (look.blurTheme) return 'ใช้ค่าเบลอของธีมอยู่ เลื่อนแถบความเบลอเพื่อตั้งค่าเอง';
+    if (Number(look.opacity) === 100 && s.surfacePreset === 'glass') return 'ลดความทึบพื้นหลังเพื่อให้เห็นลายด้านหลังที่เบลอ';
+    return '';
 }
 
 function applySurface(el, s) {
@@ -1747,12 +1759,13 @@ function renderSettings() {
             <label class="ctb-row"><span>พื้นหลังแถบ</span>
                 <select id="ctb_surface_preset">
                     <option value="theme">แบบเดิมตามธีม</option>
-                    <option value="glass">กระจกฝ้าแบบ Cadence</option>
+                    <option value="glass">กระจกฝ้า</option>
                 </select>
             </label>
             <div class="ctb-row"><span>ความทึบพื้นหลัง</span><input type="range" id="ctb_opacity" min="0" max="100" step="5"><output id="ctb_opacity_val"></output></div>
+            <div class="ctb-row" id="ctb_blur_row"><label for="ctb_blur">ความเบลอ</label><input type="range" id="ctb_blur" min="0" max="30" step="1" aria-describedby="ctb_blur_hint"><output id="ctb_blur_val" for="ctb_blur"></output></div>
+            <small class="ctb-hint" id="ctb_blur_hint" hidden></small>
             <label class="checkbox_label"><input type="checkbox" id="ctb_blur_theme"> เบลอตามค่าของธีม</label>
-            <div class="ctb-row" id="ctb_blur_row"><span>เบลอ</span><input type="range" id="ctb_blur" min="0" max="30" step="1"><output id="ctb_blur_val"></output></div>
             <label class="checkbox_label"><input type="checkbox" id="ctb_blur_narrow"> เบลอบนจอแคบด้วย</label>
             <small class="ctb-hint">ถ้าเลื่อนแชทแล้วหน่วง ปิดเบลอบนจอแคบได้ที่นี่ (600px หรือน้อยกว่า)</small>
             <div class="ctb-row" id="ctb_offset_row"><span>ระยะจากแถบด้านบน</span><input type="range" id="ctb_offset" min="-40" max="80" step="2"><output id="ctb_offset_val"></output></div>
@@ -1820,7 +1833,12 @@ function renderSettings() {
             out.textContent = fmt(el.value);
         };
         sync();
-        el.addEventListener('input', () => { source()[key] = Number(el.value); out.textContent = fmt(el.value); save(); after?.(); });
+        el.addEventListener('input', () => {
+            source()[key] = Number(el.value);
+            out.textContent = fmt(el.value);
+            after?.();
+            save();
+        });
         return sync;
     };
 
@@ -1850,10 +1868,19 @@ function renderSettings() {
     const preset = q('ctb_surface_preset');
     preset.value = s.surfacePreset === 'glass' ? 'glass' : 'theme';
     const look = () => surfaceSettings(s);
+    // Dragging the slider is an explicit request for manual blur, including on a phone.
+    const setManualBlur = () => {
+        const active = look();
+        active.blurTheme = false;
+        if (active.blur > 0 && matchMedia(NARROW).matches) active.blurNarrow = true;
+        q('ctb_blur_theme').checked = active.blurTheme;
+        q('ctb_blur_narrow').checked = active.blurNarrow;
+        applyLook();
+    };
     const syncSurfaceControls = [
         bindRange('ctb_opacity', 'opacity', v => `${v}%`, applyLook, look),
         bindCheck('ctb_blur_theme', 'blurTheme', applyLook, look),
-        bindRange('ctb_blur', 'blur', v => `${v}px`, applyLook, look),
+        bindRange('ctb_blur', 'blur', v => `${v}px`, setManualBlur, look),
         bindCheck('ctb_blur_narrow', 'blurNarrow', applyLook, look),
     ];
     preset.addEventListener('change', () => {
@@ -1908,7 +1935,6 @@ function renderSettingsState() {
     if (!root) return;
     const s = settings();
     root.querySelector('#ctb_conflict').hidden = !conflict;
-    root.querySelector('#ctb_blur_row').hidden = !!surfaceSettings(s).blurTheme;
     const overlay = s.mode !== 'legacy';
     root.querySelector('#ctb_offset_row').hidden = !overlay;
     root.querySelector('#ctb_offset_hint').hidden = !overlay;
@@ -1929,6 +1955,9 @@ function syncPreview() {
     pv.classList.toggle('ctb-preview-compact', s.mode === 'island' && !!s.islandCompact);
     const stage = pv.querySelector('.ctb-preview-stage');
     applySurface(stage, s);
+    const hint = $id('ctb_blur_hint');
+    hint.textContent = blurHint(s);
+    hint.hidden = !hint.textContent;
     stage.style.setProperty('--ctb-r-island', `${islandRadiusPx(s)}px`);
     const name = (hasChat() && currentChatId()) || 'ชื่อแชท';
     pv.querySelector('.ctb-preview-name > span').textContent = name;
@@ -1976,6 +2005,10 @@ async function diagnose() {
     add('Memory Hub', `${globalThis.MemoryHub?.version ?? ($id('mh_topbar_btn') ? 'button only' : 'not found')} · ${memFromEvent ? 'events' : 'button'} · busy ${memBusy} · ${mem?.kind ?? '-'} ${mem?.done ?? ''}/${mem?.total ?? ''} · pill ${!!pill && !pill.querySelector('.ctb-pill-mem')?.hidden} · bar ${!!btn.mem && !btn.mem.hidden} ${rectOf(btn.mem)}`);
     add('built', `${built} · parent ${elName(shell?.parentElement)} · mode ${settings().mode} · island open ${islandOpen} · hidden ${autoHidden}`);
     add('shell rect', rectOf(shell));
+    if (shell) {
+        const surface = getComputedStyle(settings().mode === 'legacy' ? bar : shell);
+        add('surface', `background ${surface.backgroundColor} · blur ${surface.backdropFilter || surface.webkitBackdropFilter || 'unsupported'} · reduce transparency ${reduceTransparency.matches}`);
+    }
     add('top bar rect', `#top-bar ${rectOf($id('top-bar'))} · #top-settings-holder ${rectOf($id('top-settings-holder'))}`);
     add('sheld rect', rectOf($id('sheld')));
     const cs = getComputedStyle(document.documentElement);
@@ -2141,6 +2174,7 @@ function watch() {
     document.addEventListener('keydown', onKey, true);
     window.addEventListener('resize', () => { applyLook(); measure(); });
     matchMedia(NARROW).addEventListener?.('change', applyLook);
+    reduceTransparency.addEventListener?.('change', syncPreview);
     const ro = new ResizeObserver(() => measure());
     for (const id of ['top-bar', 'top-settings-holder', 'sheld']) { const el = $id(id); if (el) ro.observe(el); }
     document.addEventListener('ctb:ready', () => { if (shell) ro.observe(shell); });

@@ -307,12 +307,18 @@ html.ctb-owns-preset #extensionConnectionProfiles > :is([id^="pf_"], .pf_tb_icon
     --ctb-surface-fg: var(--ctb-p-fg, CanvasText);
 }
 
-@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) and (color: rgb(from red r g b / 65%)) {
+@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) and (color: color-mix(in srgb, red 50%, transparent)) {
     :is(.ctb-shell, .ctb-preview-stage).ctb-glass {
-        /* Replace the theme alpha, including when the tint is already translucent. */
-        --ctb-bg: rgb(from var(--SmartThemeBlurTintColor) r g b / var(--ctb-glass-alpha));
+        /* Older WebKit can blur even without relative RGB. Start with an opaque palette color. */
+        --ctb-bg: color-mix(in srgb, var(--ctb-p-surface2, Canvas) var(--ctb-glass-alpha), transparent);
         --ctb-blur: var(--ctb-blur-value);
         --ctb-surface-fg: var(--SmartThemeBodyColor);
+    }
+
+    @supports (color: rgb(from red r g b / 65%)) {
+        :is(.ctb-shell, .ctb-preview-stage).ctb-glass {
+            --ctb-bg: rgb(from var(--SmartThemeBlurTintColor) r g b / var(--ctb-glass-alpha));
+        }
     }
 }
 
@@ -369,6 +375,22 @@ html.ctb-owns-preset #extensionConnectionProfiles > :is([id^="pf_"], .pf_tb_icon
     border-radius: 0;
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
+}
+
+/* Some mobile themes disable blur or paint an opaque row over the floating surface.
+   Only override those rules when the user explicitly chooses frosted glass. */
+#ctbShell.ctb-glass:is([data-mode="full"], [data-mode="island"]),
+#ctbShell.ctb-glass[data-mode="legacy"] > :is(#extensionTopBar, #extensionConnectionProfiles),
+#ctb_preview .ctb-preview-stage.ctb-glass > :is(.ctb-preview-bar, .ctb-preview-island) {
+    background: var(--ctb-bg) !important;
+    -webkit-backdrop-filter: var(--ctb-blur) !important;
+    backdrop-filter: var(--ctb-blur) !important;
+}
+
+#ctbShell.ctb-glass:is([data-mode="full"], [data-mode="island"]) > :is(#extensionTopBar, #extensionConnectionProfiles, #ctbPill) {
+    background: transparent !important;
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
 }
 
 body.ctb-overlay #chat {
@@ -1058,7 +1080,8 @@ html body #ctbQrPanel #ctbQrBody .ctb-clone .qr--button {
     margin: 4px 0;
 }
 
-.ctb-settings .ctb-row > span {
+.ctb-settings .ctb-row > span,
+.ctb-settings .ctb-row > label {
     flex: 1 1 0;
     min-width: 0;
 }
@@ -1074,6 +1097,13 @@ html body #ctbQrPanel #ctbQrBody .ctb-clone .qr--button {
     flex: 1.2 1 0;
     width: 0;
     min-width: 0;
+}
+
+#ctb_settings #ctb_blur {
+    display: block !important;
+    min-width: 96px;
+    min-height: 28px;
+    accent-color: var(--ctb-p-accent);
 }
 
 .ctb-settings .ctb-row > output {
